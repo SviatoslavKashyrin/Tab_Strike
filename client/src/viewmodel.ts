@@ -11,32 +11,32 @@ import { barrelGeo, type Hold, MINIGUN, MUZZLE, viewArms, weaponGeo } from './mo
  */
 const LENS = Math.tan(THREE.MathUtils.degToRad(47 / 2));
 /** Shrunk towards the eye it looks the same, but stays inside the player's own hull and never pokes through walls. */
-const SHRINK = 0.4;
+const SHRINK = 0.34;
 
 type V = [number, number, number];
 /** Grip position (right, up, forward), turn (muzzle up, muzzle left, roll), model scale and what the hands hold. */
 interface Pose extends Hold { at: V; turn: V; scale: number }
-const rifle: Pose = { at: [6.1, -6.5, 16.5], turn: [0.05, 0.12, -0.04], scale: 0.64, right: [0.4, -1.6, 0.6], left: [-1.4, 0.2, -12], elbow: [-21, -15, 5], roll: 1 };
-const pistol: Pose = { at: [4.6, -5.2, 22], turn: [0.04, 0.08, 0], scale: 0.72, right: [0.4, -2, 1], left: [-2.4, -3.4, -0.6], elbow: [-15, -13, 14], roll: 0.6 };
-const blade: Pose = { at: [7.4, -6.6, 20], turn: [-0.45, 0.4, -0.3], scale: 0.75, right: [0.2, -1, 0.5] };
+const rifle: Pose = { at: [10.4, -9.2, 25], turn: [0.06, 0.13, -0.04], scale: 0.64, right: [0.4, -1.6, 0.6], left: [-1.4, 0.2, -12], elbow: [-21, -15, 5], roll: 1 };
+const pistol: Pose = { at: [8.6, -8, 29], turn: [0.05, 0.1, 0], scale: 0.72, right: [0.4, -2, 1], left: [-2.4, -3.4, -0.6], elbow: [-15, -13, 14], roll: 0.6 };
+const blade: Pose = { at: [11.6, -9.4, 28], turn: [-0.45, 0.4, -0.3], scale: 0.75, right: [0.2, -1, 0.5] };
 const POSES: Record<number, Pose> = {
-  0: { ...rifle, at: [5.8, -5.7, 17], scale: 0.68, left: [-1.4, -1.6, -10] },
+  0: { ...rifle, at: [10, -8.6, 25], scale: 0.68, left: [-1.4, -1.6, -10] },
   1: pistol,
-  3: { ...rifle, at: [7.4, -7.6, 21], scale: 0.42, left: [-2, -2, -9] },
-  4: { ...rifle, at: [5.9, -5.8, 17], scale: 0.64, left: [-1.4, -1.6, -15] },
-  5: { ...blade, at: [7, -8, 20] },
-  8: { ...rifle, at: [6.2, -6.9, 16.5], scale: 0.56, left: [-1.4, 0.2, -14] },
-  9: { ...rifle, at: [5.8, -6, 17.5], scale: 0.7, left: [-1.4, 0, -10] },
+  3: { ...rifle, at: [12.4, -9.6, 29], scale: 0.4, left: [-2, -2, -9] },
+  4: { ...rifle, at: [10.2, -8.6, 25], left: [-1.4, -1.6, -15] },
+  5: { ...blade, at: [11.4, -10.6, 28] },
+  8: { ...rifle, scale: 0.56, left: [-1.4, 0.2, -14] },
+  9: { ...rifle, at: [10, -8.8, 26], scale: 0.7, left: [-1.4, 0, -10] },
   10: blade,
   11: pistol,
   12: blade,
   13: pistol,
-  14: { ...pistol, at: [4.2, -5.6, 21], turn: [0.04, 0, 0], scale: 0.86, twin: true },
+  14: { ...pistol, at: [9.6, -8.6, 29], turn: [0.05, 0.04, 0], scale: 0.86, twin: true },
   15: { ...pistol, scale: 0.68 },
   18: rifle,
-  28: { ...rifle, at: [6.2, -7.4, 21], scale: 0.52, left: [-2, -2.6, -10] },
-  38: { ...rifle, at: [6.4, -6.9, 16.5], scale: 0.54, left: [-1.4, 0.2, -15] },
-  [MINIGUN]: { ...rifle, at: [6.5, -9, 20], left: [-1, 2, -10] },
+  28: { ...rifle, at: [10.6, -9.6, 28], scale: 0.48, left: [-2, -2.6, -10] },
+  38: { ...rifle, scale: 0.54, left: [-1.4, 0.2, -15] },
+  [MINIGUN]: { ...rifle, at: [10.5, -11, 26], left: [-1, 2, -10] },
 };
 export const poseOf = (w: WeaponDef): Pose => POSES[w.id] ?? (w.kind === 'melee' ? blade : MUZZLE[w.id] < 18 ? pistol : rifle);
 
