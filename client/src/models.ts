@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { WEAPONS } from '../../shared/defs.ts';
-import { kitGeo } from './kit.ts';
+import { handGeo, kitGeo } from './kit.ts';
 import { TEAM_COLOR } from './materials.ts';
 
 type V = [number, number, number];
@@ -81,7 +81,7 @@ const weaponBuilders: Record<number, (s: Sculpt, team: number) => void> = {
     s.tube(TEAM_COLOR[t], [0, 0, 0], 6.2, 14).tube(LIGHT, [0, 0, 8], 4.8, 5)
       .cyl(0x6f7452, [0, -9, 2], 6.5, 9, 6.5, [0, 0, Math.PI / 2]).box(DARK, [0, 8, 1], [2, 2, 10]).box(DARK, [0, 6, -3], [2, 5, 2]);
   },
-  7: (s, t) => s.ball(TEAM_COLOR[t], [0, 0, -3], 5.4, [1, 0.95, 1.1]),
+  7: s => s.ball(DARK, [0, -2, 0], 0.05), // fists: only the character's own hand shows
   16: s => gun(s, { len: 3, body: DARK, wood: DARK, body_len: 12, mag: [2.4, 9] }),
   17: s => gun(s, { len: 5, body: DARK, wood: 0x4a4b52, body_len: 14, mag: [2.6, 11], stock: 7 }),
   19: s => gun(s, { len: 17, r: 1.5, body: 0x4c5150, wood: DARK, body_len: 21, stock: 10 }).box(0x6f7452, [0, -3.6, -6], [7, 7, 7]).limb(DARK, [0, 0, -26], [-4, -7, -28], 0.6).limb(DARK, [0, 0, -26], [4, -7, -28], 0.6),
@@ -146,11 +146,19 @@ export const MUZZLE: number[] = [25, 11, 0, 25, 31, 0, 36, 0, 45, 20, 0,
   16, 0, 16, 12, 15, 12, 15, 26, 31, 22, 28, 30, 25, 23, 37, 33, 42, 20, 22, 21, 16, 12, 8, 19, 20, 0, 16, 51, 11];
 for (const [id, k] of Object.entries(KIT)) if (WEAPONS[Number(id)].kind !== 'melee') MUZZLE[Number(id)] = k.len;
 
-/** First-person forearms: bare hands and black sleeves, or the hazmat suit with black gloves. */
+/** What the character stands on beside the start screen. */
+export const standGeo = () => memo('stand', () => new Sculpt().cyl(0x5a4a42, [0, -4, 0], 40, 8, 38).cyl(TEAM_COLOR[0], [0, -1.6, 0], 40.5, 2, 40.5).build());
+
+/** First-person hands of the chosen character, on the grip and under the barrel. */
 export const viewArms = (team: number, melee: boolean, skin: number) => memo(`v${team}.${melee}.${skin}`, () => {
-  const suit = skin === 2, h = { skin: suit ? TEAM_COLOR[team] : 0x232326 }, sleeve = TEAM_COLOR[team], glove = suit ? 0x232326 : 0xb89359, r = 3.2;
-  const s = new Sculpt().limb(h.skin, [3, -8, 14], [0.4, -2.4, 2], r, r * 0.8).ball(glove, [0, -1.8, 1], r * 1.15).limb(sleeve, [5, -12, 24], [3, -8, 14], r * 1.35, r * 1.2);
-  if (!melee) s.limb(h.skin, [-9, -9, 4], [-1.4, -1.8, -10], r, r * 0.8).ball(glove, [-1, -1.4, -11], r * 1.15).limb(sleeve, [-14, -14, 14], [-9, -9, 4], r * 1.35, r * 1.2);
+  const s = new Sculpt(), SIZE = 21;
+  const hold = (side: 'L' | 'R', palm: V, elbow: V, roll: number) => {
+    const back = new THREE.Vector3(...elbow).sub(new THREE.Vector3(...palm)).normalize(), x = new THREE.Vector3(0, 1, 0).cross(back).normalize();
+    const m = new THREE.Matrix4().makeBasis(x, back.clone().cross(x), back).multiply(new THREE.Matrix4().makeRotationZ(roll));
+    s.put(handGeo(skin, team, side), m.scale(new THREE.Vector3().setScalar(SIZE)).setPosition(...palm));
+  };
+  hold('R', [0.8, -2.6, 0.5], [5, -11, 20], 0);
+  if (!melee) hold('L', [-1.2, -2.8, -10], [-12, -12, 9], 0.6);
   return s.build();
 });
 

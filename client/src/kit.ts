@@ -65,3 +65,43 @@ export function newPuppet(): { root: THREE.Group; body: THREE.SkinnedMesh } {
   body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.4);
   return { root, body };
 }
+
+/**
+ * A character's own hand and sleeve as a plain mesh for the first-person view.
+ * The palm sits at the origin, the arm runs back along +Z and the thumb points up.
+ */
+export function handGeo(skin: number, team: number, side: 'L' | 'R'): THREE.BufferGeometry {
+  const { root, body } = newPuppet(), mixer = new THREE.AnimationMixer(root), src = skinGeo(skin, team);
+  body.geometry = src;
+  mixer.clipAction(clips.find(c => c.name === 'Idle')!).play();
+  mixer.update(0);
+  root.updateMatrixWorld(true);
+  const at = (n: string) => root.getObjectByName(n + side)!.getWorldPosition(new THREE.Vector3());
+  const palm = at('Middle1'), z = at('LowerArm').sub(palm).normalize(), up = at('Thumb2').sub(palm);
+  up.addScaledVector(z, -up.dot(z)).normalize();
+  const toHand = new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, z), up, z).setPosition(palm).invert();
+
+  // Keep the triangles that belong to the forearm and the fingers.
+  const mine = new Set<number>();
+  root.getObjectByName('LowerArm' + side)!.traverse(b => mine.add(body.skeleton.bones.indexOf(b as THREE.Bone)));
+  const { position, color, skinIndex, skinWeight } = src.attributes, index = src.index!;
+  const ours = (v: number) => { let w = 0; for (let k = 0; k < 4; k++) if (mine.has(skinIndex.getComponent(v, k))) w += skinWeight.getComponent(v, k); return w > 0.5; };
+  const spots = new Map<number, THREE.Vector3>(), ids: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const t = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+    if (!t.every(ours)) continue;
+    for (const v of t) if (!spots.has(v)) {
+      const p = body.applyBoneTransform(v, new THREE.Vector3().fromBufferAttribute(position, v)).applyMatrix4(body.matrixWorld).applyMatrix4(toHand);
+      if (p.z > 0.12) p.z = 0.12 + (p.z - 0.12) * 5; // a longer sleeve, so its end stays out of view
+      spots.set(v, p);
+    }
+    ids.push(...t);
+  }
+  const order = [...spots.keys()], slot = new Map(order.map((v, i) => [v, i])), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(order.flatMap(v => spots.get(v)!.toArray()), 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(order.flatMap(v => [color.getX(v), color.getY(v), color.getZ(v)]), 3));
+  g.setIndex(ids.map(v => slot.get(v)!));
+  g.computeVertexNormals();
+  body.skeleton.dispose();
+  return g;
+}

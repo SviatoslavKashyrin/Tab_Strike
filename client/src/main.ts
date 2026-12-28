@@ -8,7 +8,7 @@ import { angDelta, clone, dist, lerp, lerpV, mad, sub, type Vec3, v3, viewDir, y
 import { hasSides, maxHealth, type ModeDef, MODES, spawnYaw } from '../../shared/modes.ts';
 import { type Cmd, eyeH, eyePos, type PlayerState, stepPlayer, weaponOf } from '../../shared/movement.ts';
 import { type ClientMsg, decodeSnapshot, encodeCmds, FLAG, type GameEvent, type KothState, type MatchState, type RosterEntry } from '../../shared/protocol.ts';
-import { Actors, releaseFigure, takeFigure } from './actors.ts';
+import { Actors, type Figure, releaseFigure, takeFigure } from './actors.ts';
 import { Fx } from './fx.ts';
 import { Hud } from './hud.ts';
 import { Input } from './input.ts';
@@ -16,7 +16,7 @@ import { figureMat, TEAM_COLOR } from './materials.ts';
 import { type Handlers, type Link, local, online } from './link.ts';
 import { loadKit } from './kit.ts';
 import { Menu } from './menu.ts';
-import { barrelGeo, MINIGUN, MUZZLE, viewArms, weaponGeo } from './models.ts';
+import { barrelGeo, MINIGUN, MUZZLE, standGeo, viewArms, weaponGeo } from './models.ts';
 import { createView } from './renderer.ts';
 import { buildScene } from './scene.ts';
 import { settings } from './settings.ts';
@@ -378,12 +378,34 @@ function placeCamera(dt: number, t: number): void {
   } else if (!joined) {
     const a = t * 0.05 + 0.6;
     const r = Math.min(900, map.bounds.x * 0.75);
-    camera.position.set(Math.sin(a) * r, 420, Math.cos(a) * r);
+    // The canyon's barns are tall enough to stand in the way.
+    camera.position.set(Math.sin(a) * r, map.id === 'canyon' ? 640 : 420, Math.cos(a) * r);
     camera.lookAt(0, 120, 0);
   }
   input.zoomed = zoomed;
   const v = zoomed ? 20 : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(settings.fov) / 2) * 0.75));
   if (Math.abs(camera.fov - v) > 0.01) { camera.fov = zoomed ? v : lerp(camera.fov, v, Math.min(1, dt * 18)); camera.updateProjectionMatrix(); }
+}
+
+/** The chosen character next to the start screen, slowly turning from side to side. */
+let model: Figure | null = null;
+const stand = new THREE.Mesh(standGeo(), figureMat);
+stand.visible = false;
+scene.add(stand);
+function placeModel(dt: number, t: number): void {
+  const on = stand.visible = !joined && menu.atStart;
+  if (model && (!on || model.skin !== settings.skin)) { releaseFigure(model); model = null; }
+  if (!on) return;
+  const fresh = !model;
+  model ??= takeFigure(0, settings.skin);
+  scene.add(model.root);
+  model.root.visible = true;
+  // Stand in the free part of the screen, right of the panel.
+  camera.updateMatrixWorld();
+  const far = 140, half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * far, p = camera.localToWorld(new THREE.Vector3(half * camera.aspect * 0.5, 0, -far));
+  stand.position.set(p.x, p.y - 45, p.z);
+  const yaw = Math.atan2(p.x - camera.position.x, p.z - camera.position.z) + 0.2 + Math.sin(t * 0.7) * 0.45;
+  model.pose({ id: 0, flags: FLAG.GROUND, weapon: 18, health: 100, pos: v3(p.x, p.y - 45, p.z), vel: v3(), yaw, pitch: 0 }, fresh ? 1 : dt);
 }
 
 function placeGun(dt: number): void {
@@ -438,6 +460,7 @@ function frame(): void {
   }
   actors.update(renderTick(), dt);
   placeCamera(dt, t);
+  placeModel(dt, t);
   placeGun(dt);
   camera.updateMatrixWorld();
   fx.update(dt, (a, b, r) => {

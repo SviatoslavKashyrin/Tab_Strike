@@ -170,7 +170,7 @@ function buildPlace(map: GameMap): { map: GameMap; root: THREE.Group; pickups: T
 /** Draw a crate, barrel, container or sandbag wall as a kit model stretched to the exact size of its collision box. */
 function dressed(out: Sculpt, b: { mat: string; mins: { x: number; y: number; z: number }; maxs: { x: number; y: number; z: number } }): boolean {
   const w = b.maxs.x - b.mins.x, h = b.maxs.y - b.mins.y, d = b.maxs.z - b.mins.z, thin = Math.min(w, d), long = Math.max(w, d);
-  const name = b.mat === 'crate' ? 'Crate' : b.mat === 'barrel' ? 'ExplodingBarrel' : b.mat.startsWith('container') ? 'Container_Long' : b.mat === 'concrete' && thin < 30 && long > 100 && h < 60 ? 'SackTrench' : '';
+  const name = b.mat === 'crate' ? 'Crate' : b.mat === 'barrel' ? 'ExplodingBarrel' : b.mat.startsWith('container') ? 'Container_Long' : b.mat === 'concrete' && thin < 30 && long > 100 && h > 43 && h < 60 ? 'SackTrench' : '';
   if (!name) return false;
   const g = kitGeo(name, SURFACES[b.mat].color);
   // The long side of the kit's containers and sandbags runs along X.

@@ -22,6 +22,7 @@ export class Menu {
   private go: HTMLButtonElement;
   private start: HTMLButtonElement;
   private errors: HTMLElement[] = [];
+  private skins: HTMLElement[];
   private modes: HTMLElement[];
   private maps: HTMLButtonElement[];
   private about = el('p', 'hint');
@@ -50,7 +51,8 @@ export class Menu {
     const invite = button('', 'Скопировать ссылку для друзей', async () => {
       try { await navigator.clipboard.writeText(location.href); invite.textContent = 'Ссылка скопирована'; } catch { invite.textContent = location.href; }
     });
-    const main = el('div', 'panel', el('h1', '', 'Tab Strike'), el('label', 'name', 'Имя', name), el('div', 'stack', this.go, localBtn, settingsBtn), err(),
+    this.skins = SKIN_NAMES.map((n, i) => button('', n, () => { settings.skin = i; this.sync(); }));
+    const main = el('div', 'panel', el('h1', '', 'Tab Strike'), el('label', 'name', 'Имя', name), el('div', 'skins', el('span', '', 'Персонаж'), ...this.skins), el('div', 'stack', this.go, localBtn, settingsBtn), err(),
       el('p', 'hint', 'В онлайне режим и карту выбирают голосованием. В локальной игре против ботов всё выбираете вы.'), el('div', 'row', invite));
 
     // --- local game
@@ -70,13 +72,9 @@ export class Menu {
     q.append(new Option('Высокая', 'high'), new Option('Быстрая', 'low'));
     q.value = settings.quality;
     q.addEventListener('change', () => { settings.quality = q.value as 'high' | 'low'; this.sync(); });
-    const look = el('select') as HTMLSelectElement;
-    look.append(...SKIN_NAMES.map((n, i) => new Option(n, String(i))));
-    look.value = String(settings.skin);
-    look.addEventListener('change', () => { settings.skin = Number(look.value); this.sync(); });
     const keys = el('div', 'keys');
     for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие'], ['1–6', 'голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B, Esc', 'меню'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
-    const options = el('div', 'panel', title('Настройки'), el('div', 'options', this.range('Чувствительность мыши', 'sens', 0.5, 10, 0.1), this.range('Угол обзора', 'fov', 75, 110, 1), this.range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q), el('label', '', 'Персонаж (со следующего входа в игру)', look)),
+    const options = el('div', 'panel', title('Настройки'), el('div', 'options', this.range('Чувствительность мыши', 'sens', 0.5, 10, 0.1), this.range('Угол обзора', 'fov', 75, 110, 1), this.range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)),
       el('h3', '', 'Управление'), keys, el('div', 'row', button('big', 'Назад', () => this.open(this.from))));
 
     // --- pause, with the weapon set for the one mode that uses it
@@ -116,6 +114,7 @@ export class Menu {
   private sync(): void {
     const l = settings.loadout, mode = MODES.find(m => m.id === settings.mode)!, koth = mode.kind === 'koth';
     const mark = (b: HTMLElement, on: boolean) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
+    this.skins.forEach((b, i) => mark(b, i === settings.skin));
     this.modes.forEach((b, i) => mark(b, MODES[i] === mode));
     this.about.textContent = koth ? `${mode.info}. Только на карте «${MAPS[KOTH_MAP].name}»` : mode.info;
     this.maps.forEach((b, i) => { b.disabled = koth && i !== KOTH_MAP; mark(b, i === (koth ? KOTH_MAP : settings.map)); });
@@ -133,8 +132,11 @@ export class Menu {
     if (s === 'settings') this.from = this.screen;
     this.screen = s;
     for (const [k, e] of Object.entries(this.screens)) e.hidden = k !== s;
+    this.root.classList.toggle('start', s === 'main');
     this.root.scrollTop = 0;
   }
+  /** The start screen is up, so the chosen character stands beside it. */
+  get atStart(): boolean { return this.screen === 'main'; }
   /** Loading is over, or a match has just ended or begun. */
   ready(playing: boolean): void {
     this.playing = playing;
