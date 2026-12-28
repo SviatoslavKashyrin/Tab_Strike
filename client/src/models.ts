@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { WEAPONS } from '../../shared/defs.ts';
-import { handGeo, kitGeo } from './kit.ts';
+import { handGeo as sculptHand, kitGeo } from './kit.ts';
 import { TEAM_COLOR } from './materials.ts';
 
 type V = [number, number, number];
@@ -149,16 +149,21 @@ for (const [id, k] of Object.entries(KIT)) if (WEAPONS[Number(id)].kind !== 'mel
 /** What the character stands on beside the start screen. */
 export const standGeo = () => memo('stand', () => new Sculpt().cyl(0x5a4a42, [0, -4, 0], 40, 8, 38).cyl(TEAM_COLOR[0], [0, -1.6, 0], 40.5, 2, 40.5).build());
 
-/** First-person hands of the chosen character, on the grip and under the barrel. */
-export const viewArms = (team: number, melee: boolean, skin: number) => memo(`v${team}.${melee}.${skin}`, () => {
+/** Where the hands hold a weapon, in its own space: palms, the left elbow and how far the left hand turns under the barrel. */
+export interface Hold { right: V; left?: V; elbow?: V; roll?: number; twin?: boolean }
+const handGeo = (skin: number, team: number, side: 'L' | 'R') => memo(`hand${skin}.${team}.${side}`, () => sculptHand(skin, team, side));
+/** First-person hands of the chosen character. */
+export const viewArms = (team: number, skin: number, weapon: number, h: Hold) => memo(`v${team}.${skin}.${weapon}`, () => {
   const s = new Sculpt(), SIZE = 21;
   const hold = (side: 'L' | 'R', palm: V, elbow: V, roll: number) => {
     const back = new THREE.Vector3(...elbow).sub(new THREE.Vector3(...palm)).normalize(), x = new THREE.Vector3(0, 1, 0).cross(back).normalize();
     const m = new THREE.Matrix4().makeBasis(x, back.clone().cross(x), back).multiply(new THREE.Matrix4().makeRotationZ(roll));
     s.put(handGeo(skin, team, side), m.scale(new THREE.Vector3().setScalar(SIZE)).setPosition(...palm));
   };
-  hold('R', [0.8, -2.6, 0.5], [5, -11, 20], 0);
-  if (!melee) hold('L', [-1.2, -2.8, -10], [-12, -12, 9], 0.6);
+  const [x, y, z] = h.right;
+  hold('R', h.right, [x + 5, y - 9, z + 18], 0);
+  if (h.twin) hold('L', [-9 - x, y, z], [-14 - x, y - 9, z + 18], 0);
+  else if (h.left) hold('L', h.left, h.elbow!, -h.roll!);
   return s.build();
 });
 

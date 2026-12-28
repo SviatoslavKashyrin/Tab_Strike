@@ -6,7 +6,8 @@ import { BTN, INTERP, isActive, TEAM_NAMES, TICK, WEAPONS, type WeaponDef } from
 import { type GameMap, loadMap } from '../../shared/map.ts';
 import { angDelta, clone, dist, lerp, lerpV, mad, sub, type Vec3, v3, viewDir, yawTo } from '../../shared/math.ts';
 import { hasSides, maxHealth, type ModeDef, MODES, spawnYaw } from '../../shared/modes.ts';
-import { type Cmd, eyeH, eyePos, type PlayerState, stepPlayer, weaponOf } from '../../shared/movement.ts';
+import { type Cmd, eyeH, eyePos, type PlayerState, type Shot, stepPlayer, weaponOf } from '../../shared/movement.ts';
+import { errorOf, kickAt } from '../../shared/recoil.ts';
 import { type ClientMsg, decodeSnapshot, encodeCmds, FLAG, type GameEvent, type KothState, type MatchState, type RosterEntry } from '../../shared/protocol.ts';
 import { Actors, type Figure, releaseFigure, takeFigure } from './actors.ts';
 import { Fx } from './fx.ts';
@@ -16,9 +17,10 @@ import { figureMat, TEAM_COLOR } from './materials.ts';
 import { type Handlers, type Link, local, online } from './link.ts';
 import { loadKit } from './kit.ts';
 import { Menu } from './menu.ts';
-import { barrelGeo, MINIGUN, MUZZLE, standGeo, viewArms, weaponGeo } from './models.ts';
+import { standGeo, viewArms, weaponGeo } from './models.ts';
 import { createView } from './renderer.ts';
 import { buildScene } from './scene.ts';
+import { poseOf, ViewModel } from './viewmodel.ts';
 import { settings } from './settings.ts';
 import { Sound } from './sound.ts';
 
@@ -51,15 +53,8 @@ const view = await createView(canvas, scene, camera).catch(e => {
   throw e;
 });
 
-// ---- first-person weapon ----
-// Small enough to stay inside the player's own collision hull, so it can never poke through a wall.
-const VM = 0.4;
-const gun = new THREE.Group(), gunMesh = new THREE.Mesh(weaponGeo(0, 0), figureMat), armMesh = new THREE.Mesh(viewArms(0, false, 0), figureMat);
-const barrelMesh = new THREE.Mesh(barrelGeo(), figureMat);
-gun.add(gunMesh, armMesh, barrelMesh);
-gun.scale.setScalar(VM);
-camera.add(gun);
-let gunKey = '', kick = 0, draw = 0, swing = 0, barrel = 0, sway = { x: 0, y: 0 }, lastLook = { yaw: 0, pitch: 0 }, bob = 0;
+const gun = new ViewModel();
+camera.add(gun.root);
 
 // ---- session state ----
 let link: Link | null = null, sound: Sound | null = null;
@@ -67,6 +62,9 @@ let me = 0, team = 0, joined = false;
 let self: PlayerState | null = null, prevPos = v3(), health = 0;
 let pending: Cmd[] = [], seq = 0, acc = 0;
 let err = v3(), eye = 68, stepOff = 0, punch = 0, stride = 0;
+/** How far the view follows the recoil. Bullets climb about twice as much, as in Counter-Strike. */
+const VIEW_KICK = 0.5;
+let kickView = { x: 0, y: 0 };
 let clockOff: number | null = null, rtt = 0, respawnAt = 0, killer = 0;
 let match: MatchState | null = null;
 const rules = (): ModeDef => MODES[match?.mode ?? 0];
@@ -84,8 +82,7 @@ const renderTick = () => (clockOff === null ? 0 : (now() + clockOff - INTERP) / 
 
 function muzzlePos(id: number, w: WeaponDef): Vec3 {
   if (id !== me) return actors.get(id)?.fig.muzzle() ?? v3();
-  gun.updateWorldMatrix(true, false);
-  const p = gun.localToWorld(new THREE.Vector3(0, 2, -MUZZLE[w.id]));
+  const p = gun.muzzle();
   return v3(p.x, p.y, p.z);
 }
 
@@ -108,15 +105,13 @@ function drawShot(id: number, w: WeaponDef, seqNo: number, o: Vec3, yaw: number,
   });
 }
 
-function localFire(w: WeaponDef, c: Cmd): void {
+function localFire(s: Shot, c: Cmd): void {
   if (!self) return;
-  const o = eyePos(self);
-  kick = w.interval < 0.13 ? 0.3 : 1;
-  if (w.kind === 'melee') swing = 1;
-  punch += w.pellets > 4 || w.scope ? 0.022 : w.kind === 'rocket' ? 0.014 : 0.002;
-  drawShot(me, w, c.seq, o, c.yaw, c.pitch);
+  const o = eyePos(self), w = s.weapon;
+  gun.fire(w);
+  drawShot(me, w, c.seq, o, s.yaw, s.pitch);
   if (w.kind === 'rocket') {
-    const r = rocketLaunch(world, o, c.yaw, c.pitch, team, w.proj!.speed);
+    const r = rocketLaunch(world, o, s.yaw, s.pitch, team, w.proj!.speed);
     fx.rocket(w, 0, me, c.seq, team, r.o, r.v, muzzlePos(me, w));
   }
 }
@@ -333,7 +328,7 @@ function tick(): void {
   if (c.buttons & BTN.FIRE && self.next <= 0 && w.kind !== 'melee' && !(w.clip ? self.clip[self.slot] : self.ammo[self.slot])) { if (c.seq % 25 === 0) sound?.play('dry'); }
   const zoom = self.zoom;
   stepPlayer(world, self, c, {
-    fire: s => localFire(s.weapon, c),
+    fire: s => localFire(s, c),
     jump: () => sound?.play('jump'),
     land: v => { if (v > 220) { sound?.play('land'); stepOff -= Math.min(9, v / 70); } },
     reload: () => sound?.play('reload'),
@@ -364,7 +359,10 @@ function placeCamera(dt: number, t: number): void {
     eye += (eyeH(self.ducked) - eye) * (1 - Math.exp(-18 * dt));
     const p = lerpV(prevPos, self.pos, acc / TICK);
     camera.position.set(p.x + err.x, p.y + err.y + eye + stepOff, p.z + err.z);
-    camera.rotation.set(input.pitch + punch, input.yaw, 0);
+    const w = weaponOf(self), to = kickAt(w, self.heat), f = 1 - Math.exp(-26 * dt);
+    kickView.x += (to.x * VIEW_KICK - kickView.x) * f;
+    kickView.y += (to.y * VIEW_KICK - kickView.y) * f;
+    camera.rotation.set(Math.min(1.56, input.pitch + punch + kickView.y), input.yaw - kickView.x, 0);
     zoomed = self.zoom;
   } else if (joined && respawnAt) {
     camera.position.lerp(new THREE.Vector3(deathCam.x, deathCam.y + 30, deathCam.z), 1 - Math.exp(-3 * dt));
@@ -409,33 +407,12 @@ function placeModel(dt: number, t: number): void {
 }
 
 function placeGun(dt: number): void {
-  gun.visible = !!self && !self.zoom;
+  gun.root.visible = !!self && !self.zoom;
   if (!self) return;
-  const w = weaponOf(self), skin = who(me)?.skin ?? 0, key = `${w.id}.${team}.${skin}`, melee = w.kind === 'melee';
-  if (key !== gunKey) {
-    gunKey = key;
-    draw = 1;
-    gunMesh.geometry = weaponGeo(w.id, team);
-    armMesh.geometry = viewArms(team, melee, skin);
-  }
-  kick *= Math.exp(-13 * dt);
-  swing = Math.max(0, swing - dt * 3.4);
-  draw *= Math.exp(-9 * dt);
-  const sp = self.ground ? Math.hypot(self.vel.x, self.vel.z) : 0, k = 1 - Math.exp(-12 * dt);
-  bob += dt * (4 + sp * 0.026);
-  sway.x += (angDelta(lastLook.yaw, input.yaw) / Math.max(dt, 0.004) * 0.09 - sway.x) * k;
-  sway.y += ((input.pitch - lastLook.pitch) / Math.max(dt, 0.004) * 0.09 - sway.y) * k;
-  lastLook = { yaw: input.yaw, pitch: input.pitch };
-  const amp = 0.05 + Math.min(1, sp / 300) * 0.24, busy = self.reload > 0 ? 1 : 0, s = Math.sin(swing * Math.PI);
-  const big = w.id === MINIGUN, launcher = w.id === 3;
-  gun.scale.setScalar(launcher ? 0.27 : big ? 0.34 : VM);
-  const tx = (big ? 4.9 : melee ? 5 : launcher ? 4.6 : 4.2) + Math.sin(bob) * amp + THREE.MathUtils.clamp(sway.x, -0.8, 0.8) - s * 6;
-  const ty = (big ? -6.4 : melee ? -4.4 : launcher ? -4.8 : -4.5) + Math.abs(Math.cos(bob)) * amp - draw * 6 - THREE.MathUtils.clamp(sway.y, -0.6, 0.6) - busy * 0.7;
-  gun.position.set(tx, ty, (big ? -7 : -8.4) + kick * 1.6 - s * 4);
-  gun.rotation.set(kick * 0.09 - draw * 0.9 - busy * 0.22 - s * 1.1, 0.04 + s * 0.7, busy * 0.2);
-  barrel += self.spin * dt * 28;
-  barrelMesh.visible = big;
-  barrelMesh.rotation.z = barrel;
+  gun.update({
+    weapon: weaponOf(self), team, skin: who(me)?.skin ?? 0, speed: Math.hypot(self.vel.x, self.vel.z), ground: self.ground,
+    reloading: self.reload > 0, spin: self.spin, yaw: input.yaw, pitch: input.pitch,
+  }, camera, dt);
 }
 
 // ---- frame ----
@@ -469,11 +446,12 @@ function frame(): void {
   }, (r, at) => { if (r.owner === me) explode(at, r.w); });
   stage.update(t, camera.position);
 
-  const c = clone(camera.position), f = viewDir(input.yaw, input.pitch);
+  const c = clone(camera.position), f = viewDir(camera.rotation.y, camera.rotation.x);
   sound?.listener(c, f);
   sound?.whine(self?.spin ?? 0);
   if (joined) {
     hud.self(health, maxHealth(rules(), team), self);
+    if (self) hud.spread(errorOf(weaponOf(self), self) + (weaponOf(self).pellets > 1 ? weaponOf(self).spread : 0), camera.fov);
     hud.update(project);
     hud.scoreboard(input.scores, roster, me);
     hud.respawn(self || !respawnAt ? null : respawnAt - t);
@@ -540,10 +518,10 @@ async function warmUp(): Promise<void> {
     scene.add(f.root);
     cast.push(f);
     if (i < 2) for (const w of WEAPONS) if (isActive(w.id)) weaponGeo(w.id, team);
-    for (const melee of [false, true]) viewArms(team, melee, skin);
+    if (skin === settings.skin) for (const w of WEAPONS) if (isActive(w.id)) viewArms(team, skin, w.id, poseOf(w));
     if (i < 6) await pause();
   }
-  gun.visible = true;
+  gun.root.visible = true;
   hud.rehearse(true);
   hud.update(() => ({ x: 300, y: 300 }));
   fx.explosion(v3(0, -400, 0));
@@ -551,7 +529,7 @@ async function warmUp(): Promise<void> {
   for (let i = 0; i < 6; i++) { view.render(); await pause(); }
   fx.removeRocket(r);
   for (const f of cast) { f.root.traverse(o => { o.frustumCulled = true; }); releaseFigure(f); }
-  gun.visible = false;
+  gun.root.visible = false;
   hud.rehearse(false);
 }
 

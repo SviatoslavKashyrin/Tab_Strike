@@ -62,7 +62,7 @@ export interface Snapshot {
   players: NetPlayer[];
 }
 
-const SELF_BYTES = 70, PLAYER_BYTES = 24;
+const SELF_BYTES = 74, PLAYER_BYTES = 24;
 
 export function encodeSnapshot(s: Snapshot): ArrayBuffer {
   const v = new DataView(new ArrayBuffer(10 + (s.self ? SELF_BYTES : 0) + s.players.length * PLAYER_BYTES));
@@ -77,7 +77,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     const p = s.self.state;
     f32(p.pos.x); f32(p.pos.y); f32(p.pos.z);
     f32(p.vel.x); f32(p.vel.y); f32(p.vel.z);
-    f32(p.next); f32(p.reload); f32(p.spin); f32(p.charge);
+    f32(p.next); f32(p.reload); f32(p.spin); f32(p.charge); f32(p.heat);
     u16(s.self.health); u16(p.prevButtons);
     u8((p.ground ? 1 : 0) | (p.ducked ? 2 : 0) | (p.zoom ? 4 : 0));
     u8(p.team); u8(p.slot); u8(0); u8(0);
@@ -112,7 +112,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
   let self: Snapshot['self'] = null;
   if (has) {
     const pos = vec(f32, 1), vel = vec(f32, 1);
-    const next = f32(), reload = f32(), spin = f32(), charge = f32();
+    const next = f32(), reload = f32(), spin = f32(), charge = f32(), heat = f32();
     const health = u16(), prevButtons = u16(), fl = u8();
     const team = u8(), slot = u8();
     u8(); u8();
@@ -120,7 +120,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const cool: [number, number, number] = [u16() / 1000, u16() / 1000, u16() / 1000], loadout: Loadout = [u8(), u8(), u8()];
     self = {
       health,
-      state: { pos, vel, next, reload, spin, charge, prevButtons, team, loadout, cool, slot, clip, ammo, ground: !!(fl & 1), ducked: !!(fl & 2), zoom: !!(fl & 4) },
+      state: { pos, vel, next, reload, spin, charge, heat, prevButtons, team, loadout, cool, slot, clip, ammo, ground: !!(fl & 1), ducked: !!(fl & 2), zoom: !!(fl & 4) },
     };
   }
   const players: NetPlayer[] = [];

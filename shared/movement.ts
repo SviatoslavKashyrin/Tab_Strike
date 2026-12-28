@@ -1,5 +1,6 @@
 import { playerMask, type Trace, type World } from './collision.ts';
 import { BTN, DUCK_EYE, DUCK_H, HERO, HULL_H, HULL_W, type Loadout, TICK, WEAPONS, type WeaponDef } from './defs.ts';
+import { cool, shotAim } from './recoil.ts';
 import { clamp, copy, cross, dot, len, mad, norm, type Vec3, v3 } from './math.ts';
 
 export const GRAVITY = 800;
@@ -43,9 +44,12 @@ export interface PlayerState {
   spin: number;
   zoom: boolean;
   charge: number;
+  /** Shots of the current burst that the weapon has not recovered from yet; drives the recoil. */
+  heat: number;
 }
 
-export interface Shot { weapon: WeaponDef; charge: number; zoom: boolean }
+/** yaw and pitch are where the barrel points, recoil and random error included. */
+export interface Shot { weapon: WeaponDef; charge: number; zoom: boolean; yaw: number; pitch: number }
 export interface StepEvents {
   fire?(shot: Shot): void;
   jump?(): void;
@@ -58,7 +62,7 @@ export function newState(loadout: Loadout, team: number, pos: Vec3): PlayerState
   return {
     pos: { ...pos }, vel: v3(), ground: false, ducked: false, prevButtons: 0, team, loadout: [...loadout], slot: 0,
     clip: [w[0].clip, w[1].clip, w[2].clip], ammo: [w[0].reserve, w[1].reserve, w[2].reserve],
-    next: 0.3, cool: [0, 0, 0], reload: 0, spin: 0, zoom: false, charge: 0,
+    next: 0.3, cool: [0, 0, 0], reload: 0, spin: 0, zoom: false, charge: 0, heat: 0,
   };
 }
 
@@ -66,7 +70,7 @@ export function newState(loadout: Loadout, team: number, pos: Vec3): PlayerState
 export function rearm(s: PlayerState, loadout: Loadout): void {
   const n = newState(loadout, s.team, s.pos);
   s.loadout = n.loadout; s.clip = n.clip; s.ammo = n.ammo; s.cool = n.cool; s.next = n.next;
-  s.slot = s.reload = s.spin = s.charge = 0;
+  s.slot = s.reload = s.spin = s.charge = s.heat = 0;
   s.zoom = false;
 }
 
@@ -187,7 +191,7 @@ function stepWeapon(s: PlayerState, cmd: Cmd, ev?: StepEvents): void {
   if (want !== s.slot && want >= 0) {
     s.slot = want;
     s.next = Math.max(0.45, s.cool[s.slot]);
-    s.reload = s.spin = s.charge = 0;
+    s.reload = s.spin = s.charge = s.heat = 0;
     s.zoom = false;
   }
   const w = weaponOf(s), i = s.slot;
@@ -206,11 +210,14 @@ function stepWeapon(s: PlayerState, cmd: Cmd, ev?: StepEvents): void {
     s.reload = 0; // a loaded weapon always fires: the shot interrupts the reload
     s.next = s.cool[i] = w.interval;
     if (w.kind !== 'melee') { if (w.clip) s.clip[i]--; else s.ammo[i]--; }
-    ev?.fire?.({ weapon: w, charge: s.charge, zoom: s.zoom });
+    ev?.fire?.({ weapon: w, charge: s.charge, zoom: s.zoom, ...shotAim(w, s, cmd.seq, cmd.yaw, cmd.pitch) });
+    s.heat++;
     s.charge = 0;
     return;
   }
 
+  // Automatic fire never lets the weapon settle; slow weapons settle between shots.
+  if (s.next <= Math.max(0, w.interval - 0.16)) s.heat = cool(w, s.heat, TICK);
   if (!w.clip || s.clip[i] >= w.clip || s.ammo[i] <= 0) { s.reload = 0; return; }
   if (s.reload > 0) {
     s.reload -= TICK;

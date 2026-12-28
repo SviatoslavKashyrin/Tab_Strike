@@ -4,12 +4,12 @@ import type { WeaponDef } from './defs.ts';
 
 export const SHOT_RANGE = 8192;
 
-/** Pellet directions. The first pellet of a shotgun blast is always dead centre. */
+/** Pellet directions around the aim that shotAim() gave. The first pellet of a shotgun blast is always dead centre. */
 export function pelletDirs(w: WeaponDef, seq: number, yaw: number, pitch: number): Vec3[] {
   const f = viewDir(yaw, pitch), r = rightDir(yaw), u = viewDir(yaw, pitch + Math.PI / 2);
   const rand = rng(seq);
   return Array.from({ length: w.pellets }, (_, i) => {
-    if (w.spread === 0 || (i === 0 && w.pellets > 4)) return f;
+    if (w.pellets === 1 || (i === 0 && w.pellets > 4)) return f;
     const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * w.spread;
     return norm(add(f, add(mad(v3(), r, Math.cos(a) * d), mad(v3(), u, Math.sin(a) * d))));
   });

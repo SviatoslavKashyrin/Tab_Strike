@@ -282,10 +282,10 @@ export class Game {
     if (!p.alive || (this.match.over && !this.match.lobby && this.match.winTeam !== p.team && this.match.winner !== p.id)) return;
     p.shieldUntil = 0;
     const w = s.weapon, eye = eyePos(p.state), world = this.map.world;
-    this.onEvent(null, { t: 'shot', id: p.id, w: w.id, seq: c.seq, o: eye, yaw: c.yaw, pitch: c.pitch }, p.id);
+    this.onEvent(null, { t: 'shot', id: p.id, w: w.id, seq: c.seq, o: eye, yaw: s.yaw, pitch: s.pitch }, p.id);
 
     if (w.kind === 'rocket') {
-      const { o, v } = rocketLaunch(world, eye, c.yaw, c.pitch, p.team, w.proj!.speed);
+      const { o, v } = rocketLaunch(world, eye, s.yaw, s.pitch, p.team, w.proj!.speed);
       const r: Rocket = { w, id: this.nextRocket++, owner: p.id, team: p.team, seq: c.seq, pos: o, vel: v, origin: clone(o), die: this.time + 6 };
       this.rockets.push(r);
       this.onEvent(null, { t: 'rocket', w: w.id, id: r.id, owner: p.id, seq: c.seq, o, v, tick: this.tick });
@@ -297,7 +297,7 @@ export class Game {
     const targets = [...this.players.values()].filter(e => e.alive && this.foe(p, e)).map(e => ({ e, ...this.rewind(e, view) }));
     const melee = w.kind === 'melee', range = melee ? 66 : SHOT_RANGE, grow = melee ? 16 : 0;
     const total = new Map<Player, { dmg: number; crit: boolean; at: Vec3 }>();
-    for (const dir of pelletDirs(w, c.seq, c.yaw, c.pitch)) {
+    for (const dir of pelletDirs(w, c.seq, s.yaw, s.pitch)) {
       const end = mad(eye, dir, range);
       let best = world.ray(eye, end, shotMask(p.team)).frac, hit: Player | null = null, head = false;
       for (const t of targets) {

@@ -1,4 +1,5 @@
 import { shotMask } from '../shared/collision.ts';
+import { kickAt } from '../shared/recoil.ts';
 import { BTN, TICK, WEAPONS } from '../shared/defs.ts';
 import { angDelta, clamp, dist, lerp, mad, pitchTo, sub, type Vec3, v3, yawTo } from '../shared/math.ts';
 import { type Cmd, eyeH, eyePos, weaponOf } from '../shared/movement.ts';
@@ -137,6 +138,10 @@ export class Bot {
       wantYaw = yawTo(dir) + Math.sin(now * 2.3 + this.noise) * err;
       wantPitch = pitchTo(dir) + Math.sin(now * 1.9 + this.noise * 2) * err * 0.6;
       turn = 7 + this.skill * 6;
+      // Pull against the recoil; better bots do it more fully.
+      const kick = kickAt(w, s.heat);
+      wantYaw += kick.x * this.skill;
+      wantPitch -= kick.y * lerp(0.5, 0.95, this.skill);
 
       const off = Math.hypot(angDelta(this.yaw, wantYaw), this.pitch - wantPitch);
       const ready = now - this.seen > lerp(0.5, 0.22, this.skill);

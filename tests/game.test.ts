@@ -71,6 +71,7 @@ describe('game', () => {
     for (const [view, hits] of [[-20, true], [0, false]] as const) {
       const { g, p, q, ev } = duel(8, 3);
       put(p, open.x, 0, open.z);
+      p.state.zoom = true; // no random error through the scope
       for (let i = 0; i < 40; i++) {
         q.state.pos = v3(open.x + i * 6, 0, open.z - 500);
         g.step();
