@@ -62,7 +62,7 @@ export interface Snapshot {
   players: NetPlayer[];
 }
 
-const SELF_BYTES = 71, PLAYER_BYTES = 24;
+const SELF_BYTES = 70, PLAYER_BYTES = 24;
 
 export function encodeSnapshot(s: Snapshot): ArrayBuffer {
   const v = new DataView(new ArrayBuffer(10 + (s.self ? SELF_BYTES : 0) + s.players.length * PLAYER_BYTES));
@@ -80,7 +80,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     f32(p.next); f32(p.reload); f32(p.spin); f32(p.charge);
     u16(s.self.health); u16(p.prevButtons);
     u8((p.ground ? 1 : 0) | (p.ducked ? 2 : 0) | (p.zoom ? 4 : 0));
-    u8(p.airJumps); u8(p.team); u8(p.slot); u8(0); u8(0);
+    u8(p.team); u8(p.slot); u8(0); u8(0);
     for (let i = 0; i < 3; i++) u16(p.clip[i]);
     for (let i = 0; i < 3; i++) u16(p.ammo[i]);
     for (let i = 0; i < 3; i++) u16(Math.round(p.cool[i] * 1000));
@@ -114,13 +114,13 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
     const pos = vec(f32, 1), vel = vec(f32, 1);
     const next = f32(), reload = f32(), spin = f32(), charge = f32();
     const health = u16(), prevButtons = u16(), fl = u8();
-    const airJumps = u8(), team = u8(), slot = u8();
+    const team = u8(), slot = u8();
     u8(); u8();
     const clip: [number, number, number] = [u16(), u16(), u16()], ammo: [number, number, number] = [u16(), u16(), u16()];
     const cool: [number, number, number] = [u16() / 1000, u16() / 1000, u16() / 1000], loadout: Loadout = [u8(), u8(), u8()];
     self = {
       health,
-      state: { pos, vel, next, reload, spin, charge, prevButtons, airJumps, team, loadout, cool, slot, clip, ammo, ground: !!(fl & 1), ducked: !!(fl & 2), zoom: !!(fl & 4) },
+      state: { pos, vel, next, reload, spin, charge, prevButtons, team, loadout, cool, slot, clip, ammo, ground: !!(fl & 1), ducked: !!(fl & 2), zoom: !!(fl & 4) },
     };
   }
   const players: NetPlayer[] = [];
@@ -153,8 +153,11 @@ export interface KothState {
 }
 
 export interface MatchState {
-  /** Index into MODES. */
+  /** Indices into MODES and MAPS. */
   mode: number;
+  map: number;
+  /** Warm-up before the very first match: nobody has played yet, everybody votes. */
+  lobby: boolean;
   over: boolean;
   /** Seconds left: on the match clock, or until the next match once it is over. */
   left: number;
@@ -164,9 +167,11 @@ export interface MatchState {
   /** Winner: a player id, a team, or neither (0 and -1). */
   winner: number;
   winTeam: number;
-  /** Modes on the ballot, empty when this room always plays one mode. */
+  /** Modes and maps on the ballot, empty while playing and in local games. */
   vote: number[];
   votes: number[];
+  maps: number[];
+  mapVotes: number[];
 }
 
 export type GameEvent =
@@ -191,6 +196,7 @@ export type GameEvent =
 export type ClientMsg =
   | { t: 'join'; name: string; loadout: Loadout; team: number }
   | { t: 'loadout'; loadout: Loadout }
+  /** 0-2 pick a mode, 3-5 a map. */
   | { t: 'vote'; i: number }
   | { t: 'chat'; msg: string }
   | { t: 'ping'; c: number; rtt: number };

@@ -145,8 +145,9 @@ export class Actors {
   private map = new Map<number, Actor>();
   private debris: Debris[] = [];
   private scene: THREE.Scene;
-  private world: World;
-  constructor(scene: THREE.Scene, world: World) { this.scene = scene; this.world = world; }
+  /** Solid ground for debris; changes with the map. */
+  world!: World;
+  constructor(scene: THREE.Scene) { this.scene = scene; }
 
   push(tick: number, players: NetPlayer[]): void {
     for (const p of players) {
@@ -208,6 +209,8 @@ export class Actors {
       return true;
     });
   }
+
+  clear(): void { for (const d of this.debris) d.life = 0; }
 
   shatter(fig: Figure, push: Vec3): void {
     const r = () => Math.random() - 0.5;

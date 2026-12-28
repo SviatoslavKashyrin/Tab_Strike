@@ -100,7 +100,7 @@ export const WEAPONS: WeaponDef[] = [
 export const LOADOUT_WEAPONS = WEAPONS.slice(0, 11);
 
 /** Everyone plays the same character; only the weapons differ. */
-export const HERO = { speed: 300, eye: 68, airJumps: 1 } as const;
+export const HERO = { speed: 300, eye: 68 } as const;
 
 /** Weapon ids for keys 1, 2 and 3. No duplicates; slots 1 and 2 take guns, slot 3 takes melee weapons. */
 export type Loadout = [number, number, number];
@@ -126,4 +126,4 @@ export const KOTH_TIME = 150;
 export const UNLOCK_TIME = 12;
 export const RESPAWN = 5; // King of the Hill
 export const FAST_RESPAWN = 2.5; // everything else
-export const INTERMISSION = 12;
+export const INTERMISSION = 15; // also how long the vote stays open

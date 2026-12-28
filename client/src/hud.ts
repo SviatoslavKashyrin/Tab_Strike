@@ -1,4 +1,5 @@
 import { TEAM_NAMES, WEAPONS } from '../../shared/defs.ts';
+import { MAPS } from '../../shared/map.ts';
 import { hasSides, type ModeDef, MODES } from '../../shared/modes.ts';
 import type { Vec3 } from '../../shared/math.ts';
 import { type PlayerState, weaponOf } from '../../shared/movement.ts';
@@ -117,21 +118,24 @@ export class Hud {
     const m = MODES[s.mode], mine = roster.find(r => r.id === me), best = [...roster].sort((a, b) => b.lvl - a.lvl)[0], lvl = mine?.lvl ?? 0;
     this.kothBar.hidden = m.kind !== 'koth';
     this.matchBar.hidden = m.kind === 'koth';
-    set(this.modeName, m.name);
+    set(this.modeName, s.lobby ? 'Разминка' : `${m.name}, ${MAPS[s.map].name}`);
     set(this.clock, s.over ? '' : m.rotate ? `смена ${Math.ceil(s.spin)}` : m.time ? clock(s.left) : '');
     const alive = roster.filter(r => r.team === 1).length;
-    set(this.goal, m.kind === 'ladder' ? `Уровень ${Math.min(lvl + 1, m.goal)} из ${m.goal}`
+    set(this.goal, s.lobby ? 'Голосование' : m.kind === 'ladder' ? `Уровень ${Math.min(lvl + 1, m.goal)} из ${m.goal}`
       : m.kind === 'infect' ? (mine?.team === 0 ? `Вы клоун. Осталось людей: ${alive}` : `Продержитесь. Осталось людей: ${alive}`)
       : m.kind === 'jugg' ? (mine?.team === 0 ? `Вы Джаггернаут. Очки: ${lvl}` : `Убейте Джаггернаута. Очки: ${lvl}`)
       : hasSides(m) ? `Красные ${s.teams[0]} : ${s.teams[1]} Синие` : `Убийств: ${lvl}`);
-    this.barFill.style.width = `${m.kind === 'ladder' ? (lvl / m.goal) * 100 : m.time ? (s.left / m.time) * 100 : 0}%`;
+    this.barFill.style.width = `${s.lobby ? 0 : m.kind === 'ladder' ? (lvl / m.goal) * 100 : m.time ? (s.left / m.time) * 100 : 0}%`;
     set(this.lead, best?.lvl && m.kind !== 'infect' ? `Лидер: ${best.id === me ? 'вы' : best.name}, ${m.kind === 'ladder' ? `уровень ${Math.min(best.lvl + 1, m.goal)}` : best.lvl}` : '');
     this.ballot.classList.toggle('on', s.over);
     if (!s.over) return;
-    this.ballot.replaceChildren(el('p', '', s.vote.length ? `Следующий режим: голосуйте клавишами 1, 2, 3 (${Math.ceil(s.left)})` : `Новый матч через ${Math.ceil(s.left)}`),
-      ...s.vote.map((v, i) => el('div', i === this.voted ? 'on' : '', el('b', '', `${i + 1}  ${MODES[v].name}`), el('span', '', MODES[v].info), el('em', '', `Голосов: ${s.votes[i]}`))));
+    const row = (title: string, first: number, list: { name: string; info: string }[], votes: number[], mine: number) => [el('p', '', title), ...list.map((x, i) =>
+      el('div', i === mine ? 'on' : '', el('b', '', el('i', '', String(first + i)), x.name), el('span', '', x.info), el('em', '', `Голосов: ${votes[i]}`)))];
+    this.ballot.replaceChildren(el('p', 'left', `${s.vote.length ? 'Голосование: осталось' : 'Новый матч через'} ${Math.ceil(s.left)} с`),
+      ...(s.vote.length ? [...row('Режим', 1, s.vote.map(v => MODES[v]), s.votes, this.voted), ...row('Карта («Царь горы» всегда на «Каньоне»)', 4, s.maps.map(v => MAPS[v]), s.mapVotes, this.votedMap)] : []));
   }
   voted = -1;
+  votedMap = -1;
   /** The scoreboard needs to know what the numbers mean. */
   private rules: ModeDef = MODES[0];
   mode(m: ModeDef): void { this.rules = m; this.root.dataset.mode = m.kind; }

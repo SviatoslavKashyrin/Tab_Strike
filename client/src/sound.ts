@@ -82,7 +82,6 @@ export class Sound {
       case 'boom': this.burst(d, 1.3, 0.9, 1900, 60); this.tone(d, 1.2, 0.5, 120, 26); break;
       case 'reload': this.burst(d, 0.14, 0.04, 3000, 2000, 'bandpass'); this.burst(d, 0.18, 0.05, 1800, 1200, 'bandpass', 0.12); break;
       case 'jump': this.burst(d, 0.1, 0.1, 700, 300); break;
-      case 'jump2': this.burst(d, 0.25, 0.18, 600, 2600, 'bandpass'); break;
       case 'land': this.burst(d, 0.2, 0.1, 420, 120); break;
       case 'step': this.burst(d, 0.09, 0.06, 900 + Math.random() * 400, 250); break;
       case 'hit': this.tone(d, 0.35, 0.08, 1250, 900, 'triangle'); break;

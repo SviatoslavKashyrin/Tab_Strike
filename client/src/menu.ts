@@ -1,76 +1,104 @@
-import { fitsSlot, LOADOUT_WEAPONS, MELEE_SLOT, WEAPONS } from '../../shared/defs.ts';
+import { fitsSlot, LOADOUT_WEAPONS, WEAPONS } from '../../shared/defs.ts';
+import { KOTH_MAP, MAPS } from '../../shared/map.ts';
 import { MODES } from '../../shared/modes.ts';
 import { el } from './hud.ts';
 import { saveSettings, settings } from './settings.ts';
 
-/** Start screen, which doubles as the pause and weapon-change screen. */
+type Screen = 'main' | 'local' | 'settings' | 'pause';
+const button = (cls: string, text: string, on: () => void): HTMLButtonElement => {
+  const b = el('button', cls, text) as HTMLButtonElement;
+  b.addEventListener('click', on);
+  return b;
+};
+
+/** Everything outside the match: start screen, local game set-up, settings and pause. */
 export class Menu {
   root = document.getElementById('menu')!;
-  private go = el('button', 'go', 'Загрузка…') as HTMLButtonElement;
-  private err = el('div', 'err');
+  private screens: Record<Screen, HTMLElement>;
+  private screen: Screen = 'main';
+  /** Where "back" leads from the settings. */
+  private from: Screen = 'main';
+  private playing = false;
+  private go: HTMLButtonElement;
+  private start: HTMLButtonElement;
+  private errors: HTMLElement[] = [];
+  private modes: HTMLElement[];
+  private maps: HTMLButtonElement[];
+  private about = el('p', 'hint');
+  private gear: HTMLElement;
   private cards: HTMLElement[];
   private slots: HTMLElement[];
-  private modes = new Map<string, HTMLElement>();
-  private about = el('p', 'hint');
-  private slotbar: HTMLElement;
-  private gear = el('h3');
   /** Slot that the next picked weapon goes into. */
   private active = 0;
-  onPlay: () => void = () => {};
+  onOnline: () => void = () => {};
+  onLocal: () => void = () => {};
+  onResume: () => void = () => {};
+  onLeave: () => void = () => {};
   onChange: () => void = () => {};
 
   constructor() {
-    this.slots = [0, 1, 2].map(i => {
-      const b = el('button');
-      b.addEventListener('click', () => { this.active = i; this.sync(); });
-      return b;
-    });
-    this.cards = LOADOUT_WEAPONS.map(w => {
-      const b = el('button', '', el('b', '', w.name), el('span', '', w.info));
-      b.addEventListener('click', () => { this.pick(w.id); this.sync(); });
-      return b;
-    });
-    this.slotbar = el('div', 'slotbar', ...this.slots);
-    for (const [id, text] of [['all', 'Все режимы'], ...MODES.map(m => [m.id, m.name])]) {
-      const b = el('button', '', text);
-      b.addEventListener('click', () => { settings.mode = id; this.address(); this.sync(); });
-      this.modes.set(id, b);
-    }
-    this.address();
+    const err = () => { const e = el('div', 'err'); this.errors.push(e); return e; };
+    const title = (t: string) => el('h2', '', t);
+
+    // --- start screen
     const name = el('input') as HTMLInputElement;
-    name.type = 'text'; name.maxLength = 18; name.placeholder = 'Игрок'; name.value = settings.name;
+    Object.assign(name, { type: 'text', maxLength: 18, placeholder: 'Игрок', value: settings.name });
     name.addEventListener('input', () => { settings.name = name.value; saveSettings(); });
-    const range = (label: string, key: 'sens' | 'fov' | 'volume', min: number, max: number, step: number) => {
-      const i = el('input') as HTMLInputElement, out = el('span', '', `${label}: ${settings[key]}`);
-      Object.assign(i, { type: 'range', min, max, step });
-      i.value = String(settings[key]);
-      i.addEventListener('input', () => { settings[key] = Number(i.value); out.textContent = `${label}: ${i.value}`; this.sync(); });
-      return el('label', '', out, i);
-    };
+    this.go = button('go', 'Загрузка…', () => this.onOnline());
+    this.go.disabled = true;
+    const localBtn = button('big', 'Локальная игра', () => this.open('local')), settingsBtn = button('big', 'Настройки', () => this.open('settings'));
+    const invite = button('', 'Скопировать ссылку для друзей', async () => {
+      try { await navigator.clipboard.writeText(location.href); invite.textContent = 'Ссылка скопирована'; } catch { invite.textContent = location.href; }
+    });
+    const main = el('div', 'panel', el('h1', '', 'Tab Strike'), el('label', 'name', 'Имя', name), el('div', 'stack', this.go, localBtn, settingsBtn), err(),
+      el('p', 'hint', 'В онлайне режим и карту выбирают голосованием. В локальной игре против ботов всё выбираете вы.'), el('div', 'row', invite));
+
+    // --- local game
+    this.modes = MODES.map(m => button('', m.name, () => { settings.mode = m.id; this.sync(); }));
+    this.maps = MAPS.map((m, i) => {
+      const b = button('', '', () => { settings.map = i; this.sync(); });
+      b.append(el('b', '', m.name), el('span', '', m.info));
+      return b;
+    });
+    this.start = button('go', 'Начать', () => this.onLocal());
+    this.start.disabled = true;
+    const local = el('div', 'panel', title('Локальная игра'), el('h3', '', 'Режим'), el('div', 'modes', ...this.modes), this.about, el('h3', '', 'Карта'), el('div', 'weapons', ...this.maps),
+      el('div', 'row', this.range('Игроков вместе с ботами', 'players', 2, 16, 2)), el('div', 'row', this.start, button('big', 'Назад', () => this.open('main'))), err());
+
+    // --- settings
     const q = el('select') as HTMLSelectElement;
     q.append(new Option('Высокая', 'high'), new Option('Быстрая', 'low'));
     q.value = settings.quality;
     q.addEventListener('change', () => { settings.quality = q.value as 'high' | 'low'; this.sync(); });
-    this.go.disabled = true;
-    this.go.addEventListener('click', () => this.onPlay());
-    const invite = el('button', '', 'Скопировать ссылку для друзей');
-    invite.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(location.href); invite.textContent = 'Ссылка скопирована'; } catch { invite.textContent = location.href; }
-    });
     const keys = el('div', 'keys');
-    for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие, голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B', 'меню и режимы'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
-    this.root.append(el('div', 'panel', el('h1', '', 'Tab Strike'), el('div', 'modes', ...this.modes.values()), this.about,
-      el('div', 'row', this.go, el('label', '', 'Имя', name), invite), this.err,
-      this.gear, this.slotbar, el('div', 'weapons', ...this.cards),
-      el('div', 'row', range('Чувствительность', 'sens', 0.5, 10, 0.1), range('Обзор', 'fov', 75, 110, 1), range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)), keys));
+    for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие'], ['1–6', 'голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B, Esc', 'меню'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
+    const options = el('div', 'panel', title('Настройки'), el('div', 'options', this.range('Чувствительность мыши', 'sens', 0.5, 10, 0.1), this.range('Угол обзора', 'fov', 75, 110, 1), this.range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)),
+      el('h3', '', 'Управление'), keys, el('div', 'row', button('big', 'Назад', () => this.open(this.from))));
+
+    // --- pause, with the weapon set for the one mode that uses it
+    this.slots = [0, 1, 2].map(i => button('', '', () => { this.active = i; this.sync(); }));
+    this.cards = LOADOUT_WEAPONS.map(w => {
+      const b = button('', '', () => { this.pick(w.id); this.sync(); });
+      b.append(el('b', '', w.name), el('span', '', w.info));
+      return b;
+    });
+    this.gear = el('div', 'gear', el('h3', '', 'Набор для «Царя горы»'), el('div', 'slotbar', ...this.slots), el('div', 'weapons', ...this.cards),
+      el('p', 'hint', 'Выберите слот, затем оружие. На базе набор сменится сразу, в бою — после возрождения.'));
+    this.gear.hidden = true;
+    const pause = el('div', 'panel', title('Пауза'), el('div', 'stack', button('go', 'Продолжить', () => this.onResume()), button('big', 'Настройки', () => this.open('settings')), button('big', 'Выйти в главное меню', () => this.onLeave())), err(), this.gear);
+
+    this.screens = { main, local, settings: options, pause };
+    this.root.append(main, local, options, pause);
+    this.open('main');
     this.sync();
   }
 
-  /** Keep the address in step with the mode, so a copied link leads friends to the same match. */
-  private address(): void {
-    const u = new URL(location.href);
-    if (settings.mode === 'all') u.searchParams.delete('mode'); else u.searchParams.set('mode', settings.mode);
-    history.replaceState(null, '', u);
+  private range(label: string, key: 'sens' | 'fov' | 'volume' | 'players', min: number, max: number, step: number): HTMLElement {
+    const i = el('input') as HTMLInputElement, out = el('span', '', `${label}: ${settings[key]}`);
+    Object.assign(i, { type: 'range', min, max, step });
+    i.value = String(settings[key]);
+    i.addEventListener('input', () => { settings[key] = Number(i.value); out.textContent = `${label}: ${i.value}`; this.sync(); });
+    return el('label', '', out, i);
   }
 
   /** A weapon already carried in another slot trades places with the current one. */
@@ -82,30 +110,39 @@ export class Menu {
   }
 
   private sync(): void {
-    const l = settings.loadout, koth = settings.mode === 'koth';
-    for (const [id, b] of this.modes) { b.classList.toggle('on', id === settings.mode); b.setAttribute('aria-pressed', String(id === settings.mode)); }
-    this.about.textContent = MODES.find(m => m.id === settings.mode)?.info ?? 'Начинается со «Стандарта», после каждого матча игроки голосуют за следующий режим';
-    // Elsewhere the mode hands out the guns and only the melee weapon is yours to choose.
-    if (!koth) this.active = MELEE_SLOT;
-    this.slotbar.hidden = !koth;
-    this.gear.textContent = koth ? 'Набор оружия' : 'Оружие ближнего боя';
-    this.slots.forEach((b, i) => {
-      b.replaceChildren(el('i', '', String(i + 1)), el('b', '', WEAPONS[l[i]].name));
-      b.classList.toggle('on', i === this.active);
-      b.setAttribute('aria-pressed', String(i === this.active));
-    });
+    const l = settings.loadout, mode = MODES.find(m => m.id === settings.mode)!, koth = mode.kind === 'koth';
+    const mark = (b: HTMLElement, on: boolean) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
+    this.modes.forEach((b, i) => mark(b, MODES[i] === mode));
+    this.about.textContent = koth ? `${mode.info}. Только на карте «${MAPS[KOTH_MAP].name}»` : mode.info;
+    this.maps.forEach((b, i) => { b.disabled = koth && i !== KOTH_MAP; mark(b, i === (koth ? KOTH_MAP : settings.map)); });
+    this.slots.forEach((b, i) => { b.replaceChildren(el('i', '', String(i + 1)), el('b', '', WEAPONS[l[i]].name)); mark(b, i === this.active); });
     this.cards.forEach((c, id) => {
-      c.hidden = !koth && !fitsSlot(id, MELEE_SLOT);
       (c as HTMLButtonElement).disabled = !fitsSlot(id, this.active);
-      c.classList.toggle('on', l[this.active] === id);
+      mark(c, l[this.active] === id);
       c.dataset.slot = l.includes(id) ? String(l.indexOf(id) + 1) : '';
-      c.setAttribute('aria-pressed', String(l.includes(id)));
     });
     saveSettings();
     this.onChange();
   }
-  ready(inGame: boolean): void { this.go.disabled = false; this.go.textContent = inGame ? 'Продолжить' : 'Играть'; }
-  busy(t: string): void { this.go.disabled = true; this.go.textContent = t; }
-  error(t: string): void { this.err.textContent = t; }
-  show(on: boolean): void { this.root.classList.toggle('on', on); }
+
+  open(s: Screen): void {
+    if (s === 'settings') this.from = this.screen;
+    this.screen = s;
+    for (const [k, e] of Object.entries(this.screens)) e.hidden = k !== s;
+    this.root.scrollTop = 0;
+  }
+  /** Loading is over, or a match has just ended or begun. */
+  ready(playing: boolean): void {
+    this.playing = playing;
+    this.go.disabled = this.start.disabled = false;
+    this.go.textContent = 'Играть';
+    this.open(playing ? 'pause' : 'main');
+  }
+  busy(t: string): void { this.go.disabled = this.start.disabled = true; this.go.textContent = t; }
+  error(t: string): void { for (const e of this.errors) e.textContent = t; }
+  weapons(on: boolean): void { this.gear.hidden = !on; }
+  show(on: boolean): void {
+    if (on && this.playing) this.open('pause');
+    this.root.classList.toggle('on', on);
+  }
 }

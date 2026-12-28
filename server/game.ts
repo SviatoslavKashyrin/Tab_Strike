@@ -1,11 +1,11 @@
 import { rayBox, shotMask } from '../shared/collision.ts';
 import { pelletDirs, rampDamage, rocketLaunch, SHOT_RANGE } from '../shared/combat.ts';
-import { BOT_FILL, CAP_TIME, FAST_RESPAWN, HULL_H, HULL_W, INTERMISSION, KOTH_TIME, type Loadout, MAX_PLAYERS, RESPAWN, SNAP_EVERY, TICK, UNLOCK_TIME, WEAPONS, type WeaponDef } from '../shared/defs.ts';
-import { buildMap, type GameMap, inBox } from '../shared/map.ts';
+import { BOT_FILL, CAP_TIME, cleanLoadout, FAST_RESPAWN, HULL_H, HULL_W, INTERMISSION, KOTH_TIME, type Loadout, MAX_PLAYERS, RESPAWN, SNAP_EVERY, TICK, UNLOCK_TIME, WEAPONS, type WeaponDef } from '../shared/defs.ts';
+import { type GameMap, inBox, KOTH_MAP, loadMap, MAPS } from '../shared/map.ts';
 import { add, clamp, clone, dist, lerpV, mad, norm, sub, type Vec3, v3, viewDir } from '../shared/math.ts';
 import { buildLadder, GUN, hasSides, kit, maxHealth, type ModeDef, modeIndex, MODES, spawnYaw } from '../shared/modes.ts';
 import { type Cmd, eyeH, eyePos, hullH, newState, type PlayerState, rearm, type Shot, stepPlayer } from '../shared/movement.ts';
-import { FLAG, type GameEvent, type KothState, type MatchState, type Snapshot } from '../shared/protocol.ts';
+import { type ClientMsg, FLAG, type GameEvent, type KothState, type MatchState, type Snapshot } from '../shared/protocol.ts';
 import { Bot } from './bots.ts';
 import { Nav } from './nav.ts';
 
@@ -44,6 +44,7 @@ export interface Player {
   /** Damage taken this life, per attacker. */
   dealt: Map<number, number>;
   vote: number;
+  mapVote: number;
   /** Shortest command queue seen lately: what never drains is pure added lag. */
   lag: number;
   ping: number;
@@ -56,17 +57,20 @@ const BOT_NAMES = ['Гвоздь', 'Кирпич', 'Борщ', 'Шуруп', 'В
 
 const BOT_LOADOUTS: Loadout[] = [[0, 1, 2], [3, 4, 5], [6, 4, 7], [8, 9, 10], [9, 3, 2]];
 
-let sharedMap: GameMap | null = null, sharedNav: Nav | null = null;
+const navs: Nav[] = [];
+const navFor = (i: number): Nav => (navs[i] ??= new Nav(loadMap(i)));
+/** Path graphs take a while to build: a server does it before opening, not in the middle of someone's match. */
+export const preload = (): void => MAPS.forEach((_, i) => { navFor(i); });
 
 export class Game {
-  map: GameMap;
-  nav: Nav;
+  map!: GameMap;
+  nav!: Nav;
   tick = 0;
   players = new Map<number, Player>();
   rockets: Rocket[] = [];
   /** Path searches allowed this tick, so respawning bots never cause a frame spike. */
   pathBudget = 1;
-  pickupAt: number[];
+  pickupAt: number[] = [];
   koth!: KothState;
   botFill: number;
   /** Transport hook: `to` null means broadcast, `except` skips one player. */
@@ -77,21 +81,21 @@ export class Game {
   private ladder: number[] = [];
   private rotating = 0;
   private readonly voting: boolean;
-  private readonly fieldSpots: Vec3[];
+  private fieldSpots: Vec3[] = [];
   private nextRocket = 1;
   private score: [number, number] = [0, 0];
   private rosterDirty = true;
 
-  constructor(botFill = BOT_FILL, mode = 'koth', voting = false) {
-    // Geometry and nav are immutable, so every room shares them.
-    this.map = sharedMap ??= buildMap();
-    this.nav = sharedNav ??= new Nav(this.map);
+  /** With `voting` the players choose every mode and map, starting before the first match; otherwise the given ones repeat. */
+  constructor(botFill = BOT_FILL, mode = 'koth', voting = false, map = KOTH_MAP) {
     this.botFill = botFill;
     this.voting = voting;
-    this.pickupAt = this.map.pickups.map(() => 0);
-    // The fast modes are fought around the middle, not from the far bases.
-    this.fieldSpots = this.nav.walkable.filter(p => Math.abs(p.z) < 1700);
-    this.startMatch(Math.max(0, modeIndex(mode)));
+    if (!voting) this.startMatch(Math.max(0, modeIndex(mode)), map);
+    else {
+      this.startMatch(modeIndex('ffa'), Math.floor(Math.random() * MAPS.length));
+      this.match.lobby = true;
+      this.openBallot();
+    }
     this.balanceBots();
   }
 
@@ -117,7 +121,7 @@ export class Game {
     const p: Player = {
       id, name, team, loadout, bot: isBot ? new Bot(id) : null, alive: false, health: 0,
       state: newState(loadout, team, v3()), yaw: 0, pitch: 0, queue: [], tokens: 5, ack: 0, history: [],
-      respawnAt: 0, k: 0, d: 0, caps: 0, lvl: 0, gun: 0, shieldUntil: 0, hurtAt: 0, dealt: new Map(), vote: -1, lag: Infinity, ping: 0, resupplyAt: 0,
+      respawnAt: 0, k: 0, d: 0, caps: 0, lvl: 0, gun: 0, shieldUntil: 0, hurtAt: 0, dealt: new Map(), vote: -1, mapVote: -1, lag: Infinity, ping: 0, resupplyAt: 0,
     };
     this.players.set(id, p);
     p.gun = this.gunFor(p);
@@ -189,7 +193,7 @@ export class Game {
     let best = this.fieldSpots[0], score = -Infinity;
     for (let i = 0; i < 12; i++) {
       const s = this.fieldSpots[Math.floor(Math.random() * this.fieldSpots.length)], eye = v3(s.x, s.y + 60, s.z);
-      let v = side && s.z * side < 300 ? -2000 : 0;
+      let v = side && s.z * side < Math.min(300, this.map.bounds.z * 0.25) ? -2000 : 0;
       for (const o of others) {
         const d = dist(o.state.pos, s);
         if (d < 60) v -= 9000;
@@ -274,7 +278,7 @@ export class Game {
   }
 
   private fire(p: Player, c: Cmd, s: Shot): void {
-    if (!p.alive || (this.match.over && this.match.winTeam !== p.team && this.match.winner !== p.id)) return;
+    if (!p.alive || (this.match.over && !this.match.lobby && this.match.winTeam !== p.team && this.match.winner !== p.id)) return;
     p.shieldUntil = 0;
     const w = s.weapon, eye = eyePos(p.state), world = this.map.world;
     this.onEvent(null, { t: 'shot', id: p.id, w: w.id, seq: c.seq, o: eye, yaw: c.yaw, pitch: c.pitch }, p.id);
@@ -394,11 +398,32 @@ export class Game {
     }
   }
 
+  // ---- players' messages, shared by the network server and the local game ----
+
+  message(p: Player, m: ClientMsg): void {
+    if (m.t === 'loadout') this.setLoadout(p, cleanLoadout(m.loadout));
+    else if (m.t === 'vote') this.castVote(p, m.i);
+  }
+
+  /** What a newcomer has to know before the first snapshot. */
+  greeting(): GameEvent[] {
+    const out: GameEvent[] = [{ t: 'match', s: this.match }];
+    if (this.mode.kind === 'koth') out.push({ t: 'koth', s: this.koth });
+    this.pickupAt.forEach((at, i) => { if (at) out.push({ t: 'pickup', i, up: false, by: 0 }); });
+    return out;
+  }
+
   // ---- match rules ----
 
-  startMatch(mode: number): void {
+  startMatch(mode: number, map = this.match?.map ?? KOTH_MAP): void {
+    if (MODES[mode].kind === 'koth') map = KOTH_MAP;
+    this.map = loadMap(map);
+    this.nav = navFor(map);
+    // The fast modes are fought around the middle, not from the far bases.
+    this.fieldSpots = this.nav.walkable.filter(p => Math.abs(p.z) < this.map.field);
+    this.pickupAt = this.map.pickups.map(() => 0);
     const from = this.mode as ModeDef | undefined, m = this.mode = MODES[mode];
-    this.match = { mode, over: false, left: m.time, spin: m.rotate ?? 0, teams: [0, 0], winner: 0, winTeam: -1, vote: [], votes: [] };
+    this.match = { mode, map, lobby: false, over: false, left: m.time, spin: m.rotate ?? 0, teams: [0, 0], winner: 0, winTeam: -1, vote: [], votes: [], maps: [], mapVotes: [] };
     if (from !== m) this.score = [0, 0];
     this.ladder = m.kind === 'ladder' ? buildLadder(m) : [];
     this.rotating = m.pool.length ? this.pick(m.pool) : 0;
@@ -415,7 +440,7 @@ export class Game {
     if (m.kind === 'infect') this.convert(Math.max(1, Math.round(this.players.size / 6)));
     for (const p of this.players.values()) {
       p.k = p.d = p.caps = p.lvl = 0;
-      p.vote = -1;
+      p.vote = p.mapVote = -1;
       p.gun = this.gunFor(p);
       this.spawn(p);
     }
@@ -496,23 +521,38 @@ export class Game {
 
   private finish(winner: number, winTeam: number): void {
     const s = this.match;
-    s.over = true;
-    s.left = INTERMISSION;
     s.winner = winner;
     s.winTeam = winTeam;
+    this.openBallot();
+  }
+
+  /** Stop scoring and, in online rooms, let the players pick what comes next. */
+  private openBallot(): void {
+    const s = this.match;
+    s.over = true;
+    s.left = INTERMISSION;
     if (this.voting) {
-      const rest = MODES.map((_, i) => i).filter(i => i !== s.mode);
-      while (s.vote.length < 3) s.vote.push(rest.splice(Math.floor(Math.random() * rest.length), 1)[0]);
+      const three = (n: number, skip: number) => {
+        const rest = Array.from({ length: n }, (_, i) => i).filter(i => i !== skip);
+        return [0, 1, 2].map(() => rest.splice(Math.floor(Math.random() * rest.length), 1)[0]);
+      };
+      s.vote = three(MODES.length, s.lobby ? -1 : s.mode);
+      s.maps = three(MAPS.length, s.lobby ? -1 : s.map);
       s.votes = [0, 0, 0];
+      s.mapVotes = [0, 0, 0];
     }
     this.sendMatch();
   }
 
   castVote(p: Player, i: number): void {
     const s = this.match;
-    if (!s.over || !Number.isInteger(i) || i < 0 || i >= s.vote.length) return;
-    p.vote = i;
-    s.votes = s.vote.map((_, k) => [...this.players.values()].filter(q => q.vote === k).length);
+    if (!s.vote.length || !Number.isInteger(i) || i < 0 || i > 5) return;
+    if (i < 3) p.vote = i; else p.mapVote = i - 3;
+    const people = [...this.players.values()].filter(q => !q.bot);
+    s.votes = s.vote.map((_, k) => people.filter(q => q.vote === k).length);
+    s.mapVotes = s.maps.map((_, k) => people.filter(q => q.mapVote === k).length);
+    // Nobody left to wait for.
+    if (people.every(q => q.vote >= 0 && q.mapVote >= 0)) s.left = Math.min(s.left, 3);
     this.sendMatch();
   }
 
@@ -525,8 +565,11 @@ export class Game {
       s.left -= TICK;
       if (m.kind === 'koth') this.stepKoth();
       if (s.left <= 0) {
-        const top = Math.max(...s.votes), best = s.vote.filter((_, i) => s.votes[i] === top);
-        this.startMatch(best.length ? this.pick(best) : s.mode);
+        const winner = (list: number[], votes: number[], now: number) => {
+          const top = Math.max(...votes), best = list.filter((_, i) => votes[i] === top);
+          return best.length ? this.pick(best) : now;
+        };
+        this.startMatch(winner(s.vote, s.votes, s.mode), winner(s.maps, s.mapVotes, s.map));
       }
       return;
     }

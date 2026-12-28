@@ -1,4 +1,4 @@
-import { type GameMap, BOUNDS } from '../shared/map.ts';
+import type { GameMap } from '../shared/map.ts';
 import { playerMask } from '../shared/collision.ts';
 import { HULL_H, HULL_W } from '../shared/defs.ts';
 import { dist, type Vec3, v3 } from '../shared/math.ts';
@@ -18,7 +18,7 @@ export class Nav {
   constructor(map: GameMap) {
     const w = map.world, h = HULL_H / 2, mask = playerMask(0) & playerMask(1);
     const sweep = (a: Vec3, b: Vec3) => w.trace(v3(a.x, a.y + h, a.z), v3(b.x, b.y + h, b.z), HULL_W, h, mask);
-    const nx = Math.floor(BOUNDS.x / CELL), nz = Math.floor(BOUNDS.z / CELL);
+    const nx = Math.floor(map.bounds.x / CELL), nz = Math.floor(map.bounds.z / CELL);
     for (let i = -nx; i < nx; i++) for (let k = -nz; k < nz; k++) {
       const x = i * CELL + CELL / 2, z = k * CELL + CELL / 2, list: number[] = [];
       // Capped below roof height: roofs are reachable only by rocket jumping.

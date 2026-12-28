@@ -1,3 +1,4 @@
+import { MAPS } from '../shared/map.ts';
 import { describe, expect, it } from 'vitest';
 import { BTN, INTERMISSION, TICK, WEAPONS } from '../shared/defs.ts';
 import { v3 } from '../shared/math.ts';
@@ -5,8 +6,8 @@ import { buildLadder, GUN, maxHealth, MODES } from '../shared/modes.ts';
 import type { GameEvent } from '../shared/protocol.ts';
 import { Game, type Player } from '../server/game.ts';
 
-const setup = (mode: string, n = 3, voting = false) => {
-  const g = new Game(0, mode, voting), ev: GameEvent[] = [];
+const setup = (mode: string, n = 3) => {
+  const g = new Game(0, mode), ev: GameEvent[] = [];
   g.onEvent = (_, e) => ev.push(e);
   const ps = Array.from({ length: n }, (_, i) => g.addPlayer(`p${i}`, [3, 0, 2], i % 2)!);
   return { g, ev, ps };
@@ -105,17 +106,48 @@ describe('teams and special sides', () => {
 });
 
 describe('match cycle', () => {
-  it('the vote picks the next mode, and scores start from zero', () => {
-    const { g, ps } = setup('snow', 4, true);
+  const online = () => {
+    const g = new Game(0, undefined, true);
+    return { g, ps: Array.from({ length: 4 }, (_, i) => g.addPlayer(`p${i}`, [3, 0, 2], i % 2)!) };
+  };
+  it('an online room votes for mode and map before the first match and nobody gets hurt meanwhile', () => {
+    const { g, ps } = online();
+    expect(g.match).toMatchObject({ lobby: true, over: true });
+    kill(g, ps[0], ps[1]);
+    expect(ps[1].alive).toBe(true);
+    g.match.vote[2] = MODES.findIndex(m => m.id === 'snow');
+    const map = g.match.maps[1];
+    g.castVote(ps[0], 2);
+    g.castVote(ps[0], 4);
+    g.castVote(ps[1], 7); // no such option
+    run(g, INTERMISSION + 0.1);
+    expect(g.match).toMatchObject({ lobby: false, over: false, map });
+    expect(g.mode.id).toBe('snow');
     kill(g, ps[0], ps[1]);
     run(g, 121);
-    expect(g.match.over).toBe(true);
-    expect(g.match.winTeam).toBe(ps[0].team);
-    const want = g.match.vote[2];
-    g.castVote(ps[0], 2);
-    g.castVote(ps[1], 7);
-    run(g, INTERMISSION + 0.1);
-    expect(g.match).toMatchObject({ over: false, mode: want });
+    expect(g.match).toMatchObject({ over: true, lobby: false, winTeam: ps[0].team });
+    expect(g.match.vote).toHaveLength(3);
+    expect(g.match.maps).not.toContain(map);
+  });
+  it('voting closes early once everyone has chosen', () => {
+    const { g, ps } = online();
+    for (const p of ps) { g.castVote(p, 0); g.castVote(p, 3); }
+    run(g, 3.1);
+    expect(g.match.over).toBe(false);
+  });
+  it('King of the Hill always takes the canyon', () => {
+    const { g, ps } = online();
+    g.match.vote[0] = MODES.length - 1;
+    g.match.maps[0] = 2;
+    for (const p of ps) { g.castVote(p, 0); g.castVote(p, 3); }
+    run(g, 3.1);
+    expect([g.mode.id, MAPS[g.match.map].id]).toEqual(['koth', 'canyon']);
+  });
+  it('a local game keeps its mode and map, and scores start from zero', () => {
+    const g = new Game(0, 'snow', false, 3), ps = [0, 1].map(i => g.addPlayer(`p${i}`, [3, 0, 2], i)!), want = g.match.mode;
+    kill(g, ps[0], ps[1]);
+    run(g, 121 + INTERMISSION);
+    expect(g.match).toMatchObject({ over: false, mode: want, map: 3, vote: [] });
     for (const p of ps) expect([p.lvl, p.k, p.health]).toEqual([0, 0, maxHealth(g.mode, p.team)]);
   });
   it('every mode can follow every other with bots', () => {

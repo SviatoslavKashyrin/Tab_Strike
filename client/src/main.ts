@@ -3,7 +3,7 @@ import './style.css';
 import { shotMask } from '../../shared/collision.ts';
 import { pelletDirs, rocketLaunch, SHOT_RANGE } from '../../shared/combat.ts';
 import { BTN, INTERP, TEAM_NAMES, TICK, WEAPONS, type WeaponDef } from '../../shared/defs.ts';
-import { buildMap } from '../../shared/map.ts';
+import { type GameMap, loadMap } from '../../shared/map.ts';
 import { angDelta, clone, dist, lerp, lerpV, mad, sub, type Vec3, v3, viewDir, yawTo } from '../../shared/math.ts';
 import { hasSides, maxHealth, type ModeDef, MODES, spawnYaw } from '../../shared/modes.ts';
 import { type Cmd, eyeH, eyePos, type PlayerState, stepPlayer, weaponOf } from '../../shared/movement.ts';
@@ -13,6 +13,7 @@ import { Fx } from './fx.ts';
 import { Hud } from './hud.ts';
 import { Input } from './input.ts';
 import { figureMat, TEAM_COLOR } from './materials.ts';
+import { type Handlers, type Link, local, online } from './link.ts';
 import { Menu } from './menu.ts';
 import { barrelGeo, MINIGUN, MUZZLE, viewArms, weaponGeo } from './models.ts';
 import { createView } from './renderer.ts';
@@ -20,7 +21,7 @@ import { buildScene } from './scene.ts';
 import { settings } from './settings.ts';
 import { Sound } from './sound.ts';
 
-const map = buildMap(), world = map.world;
+let map!: GameMap, world!: GameMap['world'];
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(74, 1, 1, 14000);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
@@ -28,7 +29,18 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const hud = new Hud(), menu = new Menu(), input = new Input(canvas);
 menu.show(true);
 
-const stage = buildScene(scene, map), actors = new Actors(scene, world), fx = new Fx(scene);
+const stage = buildScene(scene), actors = new Actors(scene), fx = new Fx(scene);
+let mapIndex = -1;
+function useMap(i: number): void {
+  if (i === mapIndex) return;
+  mapIndex = i;
+  map = loadMap(i);
+  world = actors.world = map.world;
+  stage.setMap(i);
+  fx.clear();
+  actors.clear();
+}
+useMap(Math.floor(Math.random() * 4));
 const view = await createView(canvas, scene, camera).catch(e => {
   menu.error('Не удалось запустить графику: браузеру нужен WebGPU или WebGL 2.');
   throw e;
@@ -45,13 +57,13 @@ camera.add(gun);
 let gunKey = '', kick = 0, draw = 0, swing = 0, barrel = 0, sway = { x: 0, y: 0 }, lastLook = { yaw: 0, pitch: 0 }, bob = 0;
 
 // ---- session state ----
-let sock: WebSocket | null = null, sound: Sound | null = null;
+let link: Link | null = null, sound: Sound | null = null;
 let me = 0, team = 0, joined = false;
 let self: PlayerState | null = null, prevPos = v3(), health = 0;
 let pending: Cmd[] = [], seq = 0, acc = 0;
 let err = v3(), eye = 68, stepOff = 0, punch = 0, stride = 0;
 let clockOff: number | null = null, rtt = 0, respawnAt = 0, killer = 0;
-let match: MatchState | null = null, roomMode = '';
+let match: MatchState | null = null;
 const rules = (): ModeDef => MODES[match?.mode ?? 0];
 /** Which team a shot passes through: nobody in a free-for-all, except the shooter. */
 const friends = (id: number) => (rules().ffa ? -1 : teamOf(id));
@@ -60,7 +72,7 @@ let deathCam = v3(), typing = false;
 const now = () => performance.now() / 1000;
 const who = (id: number) => roster.find(r => r.id === id);
 const teamOf = (id: number) => (id === me ? team : actors.get(id)?.fig.team ?? who(id)?.team ?? 0);
-const send = (m: ClientMsg) => { if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify(m)); };
+const send = (m: ClientMsg) => link?.send(m);
 const renderTick = () => (clockOff === null ? 0 : (now() + clockOff - INTERP) / TICK);
 
 // ---- shots: the same code draws local (predicted) and remote ones ----
@@ -106,31 +118,35 @@ function localFire(w: WeaponDef, c: Cmd): void {
 
 // ---- network ----
 
-function connect(): void {
+/** Forget the current game, whichever way it ended. */
+function reset(): void {
+  link = null;
+  joined = false;
+  self = null;
+  match = null;
+  clockOff = null;
+  pending = [];
+  acc = respawnAt = 0;
+  actors.keep(new Set());
+  fx.clear();
+  stage.showPoint(false);
+  document.exitPointerLock();
+  hud.root.classList.remove('play');
+  menu.ready(false);
+  menu.show(true);
+}
+function leave(): void { link?.close(); reset(); }
+
+function connect(where: 'online' | 'local'): void {
   menu.busy('Подключение…');
   menu.error('');
-  const url = new URL('/ws', location.href);
-  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.searchParams.set('room', new URLSearchParams(location.search).get('room') ?? 'main');
-  url.searchParams.set('mode', roomMode = settings.mode);
-  match = null;
-  const s = sock = new WebSocket(url);
-  s.binaryType = 'arraybuffer';
-  s.onopen = () => send({ t: 'join', name: settings.name, loadout: settings.loadout, team: -1 });
-  s.onmessage = e => { if (typeof e.data === 'string') onEvent(JSON.parse(e.data)); else onSnapshot(e.data); };
-  s.onclose = e => {
-    if (sock !== s) return;
-    joined = false;
-    self = null;
-    clockOff = null;
-    pending = [];
-    actors.keep(new Set());
-    document.exitPointerLock();
-    hud.root.classList.remove('play');
-    menu.show(true);
-    menu.ready(false);
-    menu.error(e.reason || 'Связь с сервером потеряна. Нажмите «Играть», чтобы вернуться.');
+  const h: Handlers = {
+    open: () => send({ t: 'join', name: settings.name, loadout: settings.loadout, team: -1 }),
+    event: onEvent,
+    snapshot: onSnapshot,
+    close: reason => { reset(); menu.error(reason || 'Связь с сервером потеряна. Нажмите «Играть», чтобы вернуться.'); },
   };
+  link = where === 'online' ? online(new URLSearchParams(location.search).get('room') ?? 'main', h) : local(settings, h);
 }
 
 function onSnapshot(buf: ArrayBuffer): void {
@@ -174,15 +190,20 @@ function explode(p: Vec3, w: WeaponDef): void {
 function onMatch(s: MatchState): void {
   const old = match, m = MODES[s.mode];
   match = s;
-  if (!old || old.mode !== s.mode || (old.over && !s.over)) {
-    for (const r of [...fx.rockets]) fx.removeRocket(r);
+  if (!old || old.mode !== s.mode || old.map !== s.map || (old.over && !s.over)) {
+    useMap(s.map);
+    stage.setMap(s.map); // every match starts with all pickups in place
+    fx.clear();
     koth = null;
+    stage.showPoint(m.kind === 'koth');
+    menu.weapons(m.kind === 'koth');
     stage.setPoint(-1, -1, 0, true);
     hud.mode(m);
-    hud.voted = -1;
-    hud.say(`${m.name}. ${m.info}`, '', 5000);
+    hud.voted = hud.votedMap = -1;
+    if (s.lobby) hud.say('Выберите режим и карту', '', 5000);
+    else hud.say(`${m.name}. ${m.info}`, '', 5000);
   }
-  if (s.over && !old?.over && m.kind !== 'koth') {
+  if (s.over && !s.lobby && !old?.over && m.kind !== 'koth') {
     const win = s.winTeam >= 0 ? s.winTeam === team : s.winner === me, name = who(s.winner)?.name;
     const side = m.kind === 'infect' ? ['Клоуны победили', 'Выжившие победили'][s.winTeam] : hasSides(m) && s.winTeam >= 0 ? `Победили ${TEAM_NAMES[s.winTeam].toLowerCase()}` : '';
     hud.say(s.winner === me ? 'Вы победили!' : [side, name && `Победитель: ${name}`].filter(Boolean).join('. ') || 'Ничья', win ? 'good' : 'bad', 9000);
@@ -195,6 +216,7 @@ function onEvent(e: GameEvent): void {
   switch (e.t) {
     case 'welcome':
       me = e.id;
+      match = null;
       joined = true;
       seq = 0;
       pending = [];
@@ -280,7 +302,7 @@ function onEvent(e: GameEvent): void {
     }
     case 'dead': respawnAt = now() + e.in; break;
     case 'pickup':
-      stage.pickups[e.i].visible = e.up;
+      stage.pickup(e.i, e.up);
       if (!e.up && e.by) sound?.play('pickup', e.by === me ? undefined : map.pickups[e.i].pos);
       break;
     case 'cap':
@@ -298,7 +320,7 @@ setInterval(() => { if (joined) send({ t: 'ping', c: performance.now(), rtt }); 
 
 function tick(): void {
   const c: Cmd = { seq: ++seq, buttons: input.locked && !typing ? input.sample() : 0, yaw: input.yaw, pitch: input.pitch, slot: input.slot, viewTick: renderTick() };
-  sock!.send(encodeCmds([c]));
+  link!.cmds(encodeCmds([c]));
   if (!self) return;
   pending.push(c);
   if (pending.length > 130) pending.shift();
@@ -309,7 +331,7 @@ function tick(): void {
   const zoom = self.zoom;
   stepPlayer(world, self, c, {
     fire: s => localFire(s.weapon, c),
-    jump: d => sound?.play(d ? 'jump2' : 'jump'),
+    jump: () => sound?.play('jump'),
     land: v => { if (v > 220) { sound?.play('land'); stepOff -= Math.min(9, v / 70); } },
     reload: () => sound?.play('reload'),
   });
@@ -352,7 +374,8 @@ function placeCamera(dt: number, t: number): void {
     camera.rotation.set(input.pitch, input.yaw, 0);
   } else if (!joined) {
     const a = t * 0.05 + 0.6;
-    camera.position.set(Math.sin(a) * 900, 420, Math.cos(a) * 900);
+    const r = Math.min(900, map.bounds.x * 0.75);
+    camera.position.set(Math.sin(a) * r, 420, Math.cos(a) * r);
     camera.lookAt(0, 120, 0);
   }
   input.zoomed = zoomed;
@@ -405,9 +428,10 @@ function frame(): void {
   frames++;
   if (t - fpsAt > 0.5) { fps = frames / (t - fpsAt); frames = 0; fpsAt = t; }
 
-  if (joined && sock?.readyState === WebSocket.OPEN) {
+  if (joined && link?.open() && !(link.local && !input.locked)) {
     acc += dt;
     while (acc >= TICK) { acc -= TICK; tick(); }
+    link.advance(dt);
   }
   actors.update(renderTick(), dt);
   placeCamera(dt, t);
@@ -436,17 +460,18 @@ function frame(): void {
 
 // ---- menu and keys ----
 
-async function enter(): Promise<void> {
+async function enter(where?: 'online' | 'local'): Promise<void> {
   sound ??= new Sound();
   sound.resume();
   sound.volume(settings.volume);
-  // Picking another mode means moving to another room.
-  if (sock && roomMode !== settings.mode) { const s = sock; sock = null; joined = false; self = null; clockOff = null; pending = []; respawnAt = 0; actors.keep(new Set()); s.close(); }
-  if (joined) send({ t: 'loadout', loadout: settings.loadout });
-  if (!joined && (!sock || sock.readyState > WebSocket.OPEN)) connect();
+  if (where) connect(where);
+  else send({ t: 'loadout', loadout: settings.loadout });
   try { await input.lock(); } catch { menu.error('Браузер ещё не отпустил мышь. Подождите секунду и нажмите снова.'); }
 }
-menu.onPlay = enter;
+menu.onOnline = () => void enter('online');
+menu.onLocal = () => void enter('local');
+menu.onResume = () => void enter();
+menu.onLeave = leave;
 menu.onChange = () => {
   view.setQuality(settings.quality);
   sound?.volume(settings.volume);
@@ -454,9 +479,10 @@ menu.onChange = () => {
 input.onLock = on => { menu.show(!on); if (on) menu.error(''); };
 input.onKey = code => {
   if (!input.locked) return false;
-  if (match?.over && match.vote.length && /^Digit[123]$/.test(code)) {
-    hud.voted = Number(code[5]) - 1;
-    send({ t: 'vote', i: hud.voted });
+  if (match?.vote.length && /^Digit[1-6]$/.test(code)) {
+    const i = Number(code[5]) - 1;
+    if (i < 3) hud.voted = i; else hud.votedMap = i - 3;
+    send({ t: 'vote', i });
     return true;
   }
   if (code === 'KeyB') { document.exitPointerLock(); return true; }

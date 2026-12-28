@@ -91,6 +91,13 @@ export class Fx {
     this.decals.instanceMatrix.needsUpdate = true;
   }
 
+  /** New map: old bullet holes would float in the air. */
+  clear(): void {
+    for (const r of [...this.rockets]) this.removeRocket(r);
+    for (let i = 0; i < 160; i++) this.decals.setMatrixAt(i, ZERO);
+    this.decals.instanceMatrix.needsUpdate = true;
+  }
+
   tracer(a: Vec3, b: Vec3, color: number, width = 0.5): void {
     const A = new THREE.Vector3(a.x, a.y, a.z), d = new THREE.Vector3(b.x, b.y, b.z).sub(A), l = d.length();
     if (l < 40) return;

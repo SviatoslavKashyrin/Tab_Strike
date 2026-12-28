@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { cleanLoadout, TICK } from '../shared/defs.ts';
 import { type ClientMsg, decodeCmds, encodeSnapshot, type GameEvent } from '../shared/protocol.ts';
-import { modeIndex } from '../shared/modes.ts';
-import { Game, type Player } from './game.ts';
+import { Game, type Player, preload } from './game.ts';
 
 const PROD = process.argv.includes('--prod');
 const PORT = Number(process.env.PORT ?? 3000);
@@ -20,10 +19,9 @@ class Room {
   name: string;
   game: Game;
   socks = new Map<number, WebSocket>();
-  constructor(name: string, mode: string) {
+  constructor(name: string) {
     this.name = name;
-    // 'all' starts with Standard and lets players vote on every next mode.
-    this.game = mode === 'all' ? new Game(undefined, 'standard', true) : new Game(undefined, mode);
+    this.game = new Game(undefined, undefined, true);
     this.game.onEvent = (to, ev, except) => {
       const msg = JSON.stringify(ev);
       if (to !== null) this.socks.get(to)?.send(msg);
@@ -38,7 +36,6 @@ class Room {
 }
 const rooms = new Map<string, Room>();
 const cleanRoom = (s: string | null) => (s ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24) || 'main';
-const cleanMode = (s: string | null) => (s && modeIndex(s) >= 0 ? s : 'all');
 const cleanText = (s: unknown, max: number) => (typeof s === 'string' ? s.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, max) : '');
 
 // ---- http ----
@@ -79,12 +76,10 @@ http.on('upgrade', (req, sock, head) => {
   // Only our own page may open a game socket.
   const origin = req.headers.origin;
   if (origin && URL.canParse(origin) && new URL(origin).host !== req.headers.host) { sock.destroy(); return; }
-  wss.handleUpgrade(req, sock, head, ws => connect(ws, cleanRoom(url.searchParams.get('room')), cleanMode(url.searchParams.get('mode'))));
+  wss.handleUpgrade(req, sock, head, ws => connect(ws, cleanRoom(url.searchParams.get('room'))));
 });
 
-function connect(ws: WebSocket, base: string, mode: string): void {
-  // Each mode of a room name is its own room, so an invite link always leads to the same match.
-  const roomName = `${base}:${mode}`;
+function connect(ws: WebSocket, roomName: string): void {
   let room = rooms.get(roomName), me: Player | null = null, budget = 200;
   ws.binaryType = 'arraybuffer';
   const send = (ev: GameEvent) => ws.send(JSON.stringify(ev));
@@ -107,21 +102,15 @@ function connect(ws: WebSocket, base: string, mode: string): void {
       room = rooms.get(roomName);
       if (!room) {
         if (rooms.size >= MAX_ROOMS) { ws.close(4001, 'Сервер заполнен'); return; }
-        rooms.set(roomName, room = new Room(roomName, mode));
+        rooms.set(roomName, room = new Room(roomName));
       }
       me = room.game.addPlayer(cleanText(m.name, 18) || 'Игрок', cleanLoadout(m.loadout), Number(m.team));
       if (!me) { ws.close(4001, 'Комната заполнена'); return; }
       room.socks.set(me.id, ws);
       send({ t: 'welcome', id: me.id, room: roomName, tick: room.game.tick });
-      send({ t: 'match', s: room.game.match });
-      if (room.game.mode.kind === 'koth') send({ t: 'koth', s: room.game.koth });
-      room.game.pickupAt.forEach((at, i) => send({ t: 'pickup', i, up: !at, by: 0 }));
+      room.game.greeting().forEach(send);
     } else if (!me || !room) {
       return;
-    } else if (m.t === 'loadout') {
-      room.game.setLoadout(me, cleanLoadout(m.loadout));
-    } else if (m.t === 'vote') {
-      room.game.castVote(me, m.i);
     } else if (m.t === 'ping') {
       if (Number.isFinite(m.c)) send({ t: 'pong', c: m.c });
       if (Number.isFinite(m.rtt)) me.ping = Math.max(0, Math.min(999, Math.round(m.rtt)));
@@ -130,7 +119,7 @@ function connect(ws: WebSocket, base: string, mode: string): void {
       if (!msg || Date.now() - chatAt < 500) return;
       chatAt = Date.now();
       room.game.onEvent(null, { t: 'chat', name: me.name, team: me.team, msg });
-    }
+    } else room.game.message(me, m);
   });
   ws.on('error', () => ws.terminate());
   ws.on('close', () => {
@@ -145,6 +134,7 @@ function connect(ws: WebSocket, base: string, mode: string): void {
 
 // ---- fixed-rate loop ----
 
+preload();
 let last = performance.now(), acc = 0;
 setInterval(() => {
   const now = performance.now();

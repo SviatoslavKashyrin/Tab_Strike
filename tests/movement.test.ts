@@ -74,11 +74,11 @@ describe('Source movement', () => {
     expect(s.pos.z).toBeGreaterThan(-76.01);
   });
 
-  it('player has exactly one extra jump', () => {
+  it('there is no jumping in mid-air', () => {
     const s = newState([3, 0, 8], 0, v3());
     let jumps = 0;
     for (let i = 0; i < 60; i++) stepPlayer(flat, s, { seq: i, buttons: i > 3 && i % 10 < 5 ? BTN.JUMP : 0, yaw: 0, pitch: 0, slot: 0, viewTick: 0 }, { jump: () => jumps++ });
-    expect(jumps).toBe(2);
+    expect(jumps).toBe(1);
   });
 
   it('swapping weapons back and forth does not skip a cooldown', () => {

@@ -1,21 +1,22 @@
 import * as THREE from 'three/webgpu';
-import { float, mix, mx_fractal_noise_float, positionLocal, smoothstep, time, vec3, color, uv } from 'three/tsl';
+import { float, mix, uniform, mx_fractal_noise_float, positionLocal, smoothstep, time, vec3, color, uv } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BOUNDS, type GameMap, POINT_H } from '../../shared/map.ts';
+import { type GameMap, loadMap, POINT_H } from '../../shared/map.ts';
 import { figureMat, SURFACES, surfaceMat, TEAM_COLOR } from './materials.ts';
 import { ammoGeo, medkitGeo, Sculpt } from './models.ts';
 import { settings } from './settings.ts';
 
 export interface SceneView {
-  sun: THREE.DirectionalLight;
-  pickups: THREE.Mesh[];
+  /** Switch the scenery. Each map is built once and then only hidden, so returning to it is instant. */
+  setMap(i: number): void;
+  pickup(i: number, up: boolean): void;
+  /** The point marker only means something in King of the Hill. */
+  showPoint(on: boolean): void;
   update(t: number, focus: THREE.Vector3): void;
   setPoint(owner: number, capTeam: number, prog: number, locked: boolean): void;
 }
 
-const HORIZON = 0xf3d9b1;
-
-export function buildScene(scene: THREE.Scene, map: GameMap): SceneView {
+export function buildScene(scene: THREE.Scene): SceneView {
   // --- light: a warm low sun against cool sky fill
   const sun = new THREE.DirectionalLight(0xffe2b8, 3.3);
   sun.castShadow = true;
@@ -26,13 +27,14 @@ export function buildScene(scene: THREE.Scene, map: GameMap): SceneView {
   cam.left = cam.bottom = -1150; cam.right = cam.top = 1150; cam.near = 100; cam.far = 5200;
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 2;
-  scene.add(sun, sun.target, new THREE.HemisphereLight(0xc9dcf2, 0xc2a28c, 2.5));
-  scene.fog = new THREE.Fog(HORIZON, 2600, 11000);
+  const fill = new THREE.HemisphereLight(0xffffff, 0xffffff, 2.5), fog = scene.fog = new THREE.Fog(0xffffff, 2600, 11000);
+  scene.add(sun, sun.target, fill);
+  const horizon = uniform(new THREE.Color()), zenith = uniform(new THREE.Color());
 
   // --- sky: painted gradient with slow stylised clouds
   const skyMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, fog: false, depthWrite: false });
   const d = positionLocal.normalize(), h = d.y.max(0);
-  const base = mix(color(HORIZON), color(0x5f9fc9), smoothstep(0, 0.45, h));
+  const base = mix(horizon, zenith, smoothstep(0, 0.45, h));
   const p = d.xz.div(h.add(0.16)).mul(1.5).add(time.mul(0.004));
   const n = mx_fractal_noise_float(vec3(p, 0), 4);
   const cloud = smoothstep(0.02, 0.3, n).mul(smoothstep(0.03, 0.22, h));
@@ -43,7 +45,68 @@ export function buildScene(scene: THREE.Scene, map: GameMap): SceneView {
   sky.frustumCulled = false;
   scene.add(sky);
 
-  // --- collision brushes become render meshes, one per texture
+  // --- control point marker
+  const ringMat = new THREE.MeshBasicNodeMaterial(), fillMat = new THREE.MeshBasicNodeMaterial(), marker = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(150, 162, 48).rotateX(-Math.PI / 2), ringMat);
+  ring.position.y = POINT_H + 0.8;
+  const disc = new THREE.Mesh(new THREE.RingGeometry(120, 146, 48), fillMat);
+  disc.visible = false;
+  disc.position.y = POINT_H + 1;
+  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(16, 0), ringMat);
+  orb.position.y = POINT_H + 172;
+  marker.add(ring, disc, orb);
+  marker.visible = false;
+  scene.add(marker);
+  let lastProg = -1;
+
+  interface Place { map: GameMap; root: THREE.Group; pickups: THREE.Mesh[] }
+  const places: Place[] = [];
+  let here!: Place;
+
+  return {
+    setMap(i) {
+      if (here) here.root.visible = false;
+      here = places[i] ??= buildPlace(loadMap(i));
+      scene.add(here.root);
+      here.root.visible = true;
+      const t = here.map.theme;
+      horizon.value.set(t.horizon);
+      zenith.value.set(t.zenith);
+      fog.color.set(t.horizon);
+      sun.color.set(t.sun);
+      sun.intensity = t.sunPower;
+      fill.color.set(t.sky);
+      fill.groundColor.set(t.bounce);
+      fill.intensity = t.fill;
+      for (const m of here.pickups) m.visible = true;
+    },
+    pickup(i, up) { const m = here.pickups[i]; if (m) m.visible = up; },
+    showPoint(on) { marker.visible = on; },
+    update(t, focus) {
+      sky.position.set(focus.x, 0, focus.z);
+      // Snap to whole shadow texels so edges do not crawl as the player moves.
+      const step = 2300 / 2048 * 8, x = Math.round(focus.x / step) * step, z = Math.round(focus.z / step) * step;
+      sun.target.position.set(x, 0, z);
+      sun.position.set(x + 0.45 * 2600, 0.8 * 2600, z + 0.35 * 2600);
+      here.pickups.forEach((m, k) => { m.rotation.y = t * 1.6 + k; m.position.y = here.map.pickups[k].pos.y + 17 + Math.sin(t * 2.2 + k) * 2.5; });
+      orb.rotation.y = t;
+    },
+    setPoint(owner, capTeam, prog, locked) {
+      ringMat.color.set(locked ? 0x8a8478 : owner < 0 ? 0xf3e6c8 : TEAM_COLOR[owner]);
+      fillMat.color.set(capTeam < 0 ? 0xffffff : TEAM_COLOR[capTeam]);
+      const q = Math.round(prog * 60) / 60;
+      if (q === lastProg) return;
+      lastProg = q;
+      disc.geometry.dispose();
+      disc.geometry = new THREE.RingGeometry(120, 146, 48, 1, 0, Math.max(0.001, q * Math.PI * 2)).rotateX(-Math.PI / 2);
+      disc.visible = q > 0;
+    },
+  };
+}
+
+/** Collision brushes become render meshes, one per texture, plus decoration and pickups. */
+function buildPlace(map: GameMap): { map: GameMap; root: THREE.Group; pickups: THREE.Mesh[] } {
+  const root = new THREE.Group();
   const groups = new Map<string, { pos: number[]; nor: number[]; uv: number[]; col: number[] }>();
   const fields: THREE.Mesh[] = [];
   let i = 0;
@@ -81,56 +144,23 @@ export function buildScene(scene: THREE.Scene, map: GameMap): SceneView {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
     const m = new THREE.Mesh(geo, surfaceMat(tex));
     m.castShadow = m.receiveShadow = true;
-    scene.add(m);
+    root.add(m);
   }
-  scene.add(...fields);
+  for (const f of fields) root.add(f);
 
-  const props = new THREE.Mesh(decor(), figureMat);
+  const props = new THREE.Mesh(decor(map), figureMat);
   props.castShadow = props.receiveShadow = true;
-  scene.add(props);
-
-  // --- control point marker
-  const ringMat = new THREE.MeshBasicNodeMaterial(), fillMat = new THREE.MeshBasicNodeMaterial();
-  const ring = new THREE.Mesh(new THREE.RingGeometry(150, 162, 48).rotateX(-Math.PI / 2), ringMat);
-  ring.position.y = POINT_H + 0.8;
-  const fill = new THREE.Mesh(new THREE.RingGeometry(120, 146, 48), fillMat);
-  fill.visible = false;
-  fill.position.y = POINT_H + 1;
-  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(16, 0), ringMat);
-  orb.position.y = POINT_H + 172;
-  scene.add(ring, fill, orb);
-  let lastProg = -1;
+  root.add(props);
 
   const pickups = map.pickups.map(k => {
     const big = k.frac >= 0.5, m = new THREE.Mesh(k.kind === 'health' ? medkitGeo(big) : ammoGeo(big), figureMat);
     m.position.set(k.pos.x, k.pos.y + 16, k.pos.z);
     m.castShadow = true;
-    scene.add(m);
+    root.add(m);
     return m;
   });
 
-  return {
-    sun, pickups,
-    update(t, focus) {
-      sky.position.set(focus.x, 0, focus.z);
-      // Snap to whole shadow texels so edges do not crawl as the player moves.
-      const step = 2300 / 2048 * 8, x = Math.round(focus.x / step) * step, z = Math.round(focus.z / step) * step;
-      sun.target.position.set(x, 0, z);
-      sun.position.set(x + 0.45 * 2600, 0.8 * 2600, z + 0.35 * 2600);
-      pickups.forEach((m, k) => { m.rotation.y = t * 1.6 + k; m.position.y = map.pickups[k].pos.y + 17 + Math.sin(t * 2.2 + k) * 2.5; });
-      orb.rotation.y = t;
-    },
-    setPoint(owner, capTeam, prog, locked) {
-      ringMat.color.set(locked ? 0x8a8478 : owner < 0 ? 0xf3e6c8 : TEAM_COLOR[owner]);
-      fillMat.color.set(capTeam < 0 ? 0xffffff : TEAM_COLOR[capTeam]);
-      const q = Math.round(prog * 60) / 60;
-      if (q === lastProg) return;
-      lastProg = q;
-      fill.geometry.dispose();
-      fill.geometry = new THREE.RingGeometry(120, 146, 48, 1, 0, Math.max(0.001, q * Math.PI * 2)).rotateX(-Math.PI / 2);
-      fill.visible = q > 0;
-    },
-  };
+  return { map, root, pickups };
 }
 
 function field(team: number, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): THREE.Mesh {
@@ -144,12 +174,12 @@ function field(team: number, a: { x: number; y: number; z: number }, b: { x: num
 }
 
 /** Everything without collision: building trim, trees, distant mesas, water towers. */
-function decor(): THREE.BufferGeometry {
+function decor(map: GameMap): THREE.BufferGeometry {
   let sd = 42;
   const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   const out: THREE.BufferGeometry[] = [];
 
-  for (const team of [0, 1] as const) {
+  if (map.id === 'canyon') for (const team of [0, 1] as const) {
     const s = new Sculpt(), T = TEAM_COLOR[team], CREAM = 0xe8d9b5, BEAM = 0x6d4f39;
     const flat = (c: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => s.add(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), c, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]);
     // Barn corner boards, floor band and opening frames.
@@ -189,31 +219,31 @@ function decor(): THREE.BufferGeometry {
   const s = new Sculpt();
   const pine = (x: number, y: number, z: number, k: number) => {
     s.cyl(0x6d4f39, [x, y + 25 * k, z], 9 * k, 60 * k, 7 * k);
-    const c = [0x5d7a45, 0x6a864b, 0x52703f][Math.floor(r() * 3)];
+    const c = map.theme.pines[Math.floor(r() * 3)];
     for (let i = 0; i < 4; i++) s.add(new THREE.ConeGeometry((74 - i * 15) * k, 90 * k, 9), new THREE.Color(c).multiplyScalar(0.85 + i * 0.1).getHex(), [x + (r() - 0.5) * 6, y + (80 + i * 50) * k, z], [0, r() * 6, 0]);
   };
-  const boulder = (x: number, y: number, z: number, k: number, c = 0xc08a63) => {
+  const boulder = (x: number, y: number, z: number, k: number, c = map.theme.rock) => {
     const g = new THREE.IcosahedronGeometry(k, 1);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { const f = 1 + 0.16 * Math.sin(p.getX(i) * 9.1 / k + p.getY(i) * 7.3 / k + p.getZ(i) * 5.7 / k); p.setXYZ(i, p.getX(i) * f, p.getY(i) * f, p.getZ(i) * f); }
     g.computeVertexNormals();
     s.add(g, c, [x, y, z], [0, r() * 6, 0], [1, 0.75, 1]);
   };
-  const { x: X, z: Z } = BOUNDS;
+  const { x: X, z: Z } = map.bounds, top = map.rim, rock = map.theme.rock;
   for (const d of [-1, 1]) {
     for (let z = -Z; z <= Z; z += 190) {
-      if (r() < 0.75) pine(d * (X + 60 + r() * 260), 300, z + r() * 120, 0.8 + r() * 0.7);
-      boulder(d * (X + 30 + r() * 40), 330, z + r() * 100, 45 + r() * 55);
+      if (r() < 0.75) pine(d * (X + 60 + r() * 260), top - 40, z + r() * 120, 0.8 + r() * 0.7);
+      boulder(d * (X + 30 + r() * 40), top - 10, z + r() * 100, 45 + r() * 55);
     }
     for (let x = -X; x <= X; x += 200) {
-      if (r() < 0.7) pine(x + r() * 100, 300, d * (Z + 70 + r() * 200), 0.8 + r() * 0.7);
-      boulder(x + r() * 100, 330, d * (Z + 40), 50 + r() * 50);
+      if (r() < 0.7) pine(x + r() * 100, top - 40, d * (Z + 70 + r() * 200), 0.8 + r() * 0.7);
+      boulder(x + r() * 100, top - 10, d * (Z + 40), 50 + r() * 50);
     }
-    s.box(0xc08a63, [d * (X + 450), 100, 0], [700, 420, Z * 2 + 1400], [0, 0, 0], 0.1).box(0xc08a63, [0, 100, d * (Z + 450)], [X * 2 + 900, 420, 700], [0, 0, 0], 0.1);
+    s.box(rock, [d * (X + 450), top - 240, 0], [700, 420, Z * 2 + 1400], [0, 0, 0], 0.1).box(rock, [0, top - 240, d * (Z + 450)], [X * 2 + 900, 420, 700], [0, 0, 0], 0.1);
   }
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * 6.283 + r() * 0.2, q = 6800 + r() * 2200, w = 700 + r() * 900, ht = 900 + r() * 1100;
-    s.cyl(i % 2 ? 0xcf9a72 : 0xd9a981, [Math.cos(a) * q, ht / 2 - 200, Math.sin(a) * q], w, ht, w * 0.72, [0, r() * 6, 0]);
+    s.cyl(map.theme.mesa[i % 2], [Math.cos(a) * q, ht / 2 - 200, Math.sin(a) * q], w, ht, w * 0.72, [0, r() * 6, 0]);
   }
   out.push(s.build());
   return mergeGeometries(out);

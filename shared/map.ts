@@ -3,7 +3,16 @@ import { type Vec3, v3 } from './math.ts';
 
 export interface Pickup { kind: 'health' | 'ammo'; frac: number; pos: Vec3 }
 export interface Box { mins: Vec3; maxs: Vec3 }
+/** Colours of the light, sky and surroundings. */
+export interface Theme { horizon: number; zenith: number; sun: number; sunPower: number; sky: number; bounce: number; fill: number; rock: number; mesa: [number, number]; pines: number[] }
 export interface GameMap {
+  id: string;
+  bounds: { x: number; z: number };
+  /** Height of the cliffs around the edge. */
+  rim: number;
+  theme: Theme;
+  /** Fast modes spawn players within this distance of the centre line. */
+  field: number;
   world: World;
   spawns: [Vec3[], Vec3[]];
   spawnRooms: [Box, Box];
@@ -13,7 +22,7 @@ export interface GameMap {
   perches: [Vec3[], Vec3[]];
 }
 
-export const BOUNDS = { x: 1400, z: 2600 };
+const BOUNDS = { x: 1400, z: 2600 };
 export const POINT_H = 56;
 
 type Pt = [number, number];
@@ -164,7 +173,7 @@ function buildHalf(out: Brush[], team: 0 | 1): void {
   h.alongX([[2140, 216], [2560, 216], [2350, 330]], -460, 460, team === 0 ? 'roofRed' : 'roofBlu');
 }
 
-export function buildMap(): GameMap {
+function canyon(): GameMap {
   const b: Brush[] = [];
   const { x: X, z: Z } = BOUNDS;
   b.push(extrude(rect(-X - 100, -Z - 100, X + 100, Z + 100), 'y', -64, 0, 'dirt'));
@@ -202,6 +211,8 @@ export function buildMap(): GameMap {
     perches[1].push(l);
   }
   return {
+    id: 'canyon', bounds: BOUNDS, rim: 340, field: 1700,
+    theme: { horizon: 0xf3d9b1, zenith: 0x5f9fc9, sun: 0xffe2b8, sunPower: 3.3, sky: 0xc9dcf2, bounce: 0xc2a28c, fill: 2.5, rock: 0xc08a63, mesa: [0xcf9a72, 0xd9a981], pines: [0x5d7a45, 0x6a864b, 0x52703f] },
     world: new World(b), spawns, pickups, perches,
     spawnRooms: [
       { mins: v3(-480, -10, -Z), maxs: v3(480, 200, -2168) },
@@ -210,6 +221,124 @@ export function buildMap(): GameMap {
     point: { mins: v3(-230, POINT_H - 6, -230), maxs: v3(230, POINT_H + 150, 230) },
   };
 }
+
+/** Shared frame of the compact maps: ground, cliffs with a clip above them, two mirrored halves. */
+function arena(id: string, x: number, z: number, ground: string, rock: string, theme: Theme, half: (h: Half, team: 0 | 1) => void,
+  common: (b: Brush[]) => void, items: [Pickup['kind'], number, number, number, number][]): GameMap {
+  const b: Brush[] = [], rim = 260;
+  b.push(extrude(rect(-x - 100, -z - 100, x + 100, z + 100), 'y', -64, 0, ground));
+  b.push(extrude(rect(-x - 100, -z - 100, x + 100, z + 100), 'y', 2400, 2464, 'clip', PLAYERCLIP));
+  common(b);
+  for (const team of [0, 1] as const) {
+    const h = new Half(b, team === 1 ? 1 : -1);
+    h.box(x, 0, -z, x + 100, rim, z, rock);
+    h.box(x, rim, -z, x + 100, 2400, z, 'clip', PLAYERCLIP);
+    h.box(-x - 100, 0, z, x + 100, rim, z + 100, rock);
+    h.box(-x - 100, rim, z, x + 100, 2400, z + 100, 'clip', PLAYERCLIP);
+    half(h, team);
+  }
+  const pickups = items.flatMap(([kind, frac, px, y, pz]): Pickup[] => [{ kind, frac, pos: v3(-px, y, -pz) }, { kind, frac, pos: v3(px, y, pz) }]);
+  const none: Box = { mins: v3(), maxs: v3() };
+  return {
+    id, bounds: { x, z }, rim, theme, field: Infinity, world: new World(b), pickups, point: none, spawnRooms: [none, none], perches: [[], []],
+    spawns: [[v3(0, 1, -z + 60)], [v3(0, 1, z - 60)]],
+  };
+}
+
+/** Container yard: a high walkway across the middle and rooftop routes on both flanks. */
+const port = () => arena('port', 900, 1100, 'asphalt', 'rockGrey',
+  { horizon: 0xf0a878, zenith: 0x4a5f8c, sun: 0xffb27a, sunPower: 3.4, sky: 0xb9c4ea, bounce: 0x9a8a92, fill: 2.3, rock: 0x7c7a80, mesa: [0x6f7088, 0x81809a], pines: [0x44604f, 0x4d6a58, 0x3b5547] },
+  (h, team) => {
+    const own = team ? 'containerBlu' : 'containerRed';
+    h.alongZ([[260, 0], [500, 0], [260, 112]], -70, 70, 'planks');
+    h.box(-620, 0, 220, -480, 112, 620, own);
+    h.alongX([[620, 0], [860, 0], [620, 112]], -620, -480, 'planks');
+    h.box(-480, 96, 390, -160, 112, 490, 'planks');
+    h.box(-160, 0, 360, 130, 112, 500, 'containerGreen');
+    h.box(360, 0, 300, 500, 112, 720, 'containerYellow');
+    h.box(360, 112, 500, 500, 224, 720, own);
+    h.box(290, 0, 330, 360, 64, 400, 'crate');
+    h.box(236, 0, 340, 290, 34, 394, 'crate');
+    h.box(700, 0, -60, 840, 112, 240, own);
+    h.box(640, 0, 60, 700, 50, 120, 'crate');
+    h.box(-240, 0, 820, 240, 112, 940, 'containerGreen');
+    h.box(240, 0, 830, 300, 50, 890, 'crate');
+    h.box(620, 0, 880, 700, 70, 960, 'crate');
+    h.box(-780, 0, 920, -710, 70, 990, 'crate');
+    h.box(-60, 0, 640, 100, 46, 664, 'concrete');
+    for (const [x, z] of [[200, 200], [240, 180], [-330, 640], [800, 560], [-820, 420]]) h.prism(ngon(x, z, 22), 0, 58, 'barrel');
+  },
+  b => { b.push(extrude(rect(-260, -70, 260, 70), 'y', 0, 112, 'containerYellow')); },
+  [['health', 0.5, 0, 112, 0], ['health', 0.5, 770, 0, 420], ['ammo', 0.5, -300, 0, 720], ['ammo', 0.5, -40, 112, 430], ['health', 0.2, -760, 0, 160]]);
+
+/** Snowy village: houses to fight through, flat roofs with ramps, a fountain square between them. */
+const village = () => arena('village', 1000, 950, 'snow', 'rockIce',
+  { horizon: 0xe6edf4, zenith: 0x7ba6cf, sun: 0xfff0dc, sunPower: 3, sky: 0xdbe8fa, bounce: 0xb9c2d0, fill: 2.5, rock: 0xa9b6c2, mesa: [0xb4c2d0, 0xc6d2de], pines: [0x5f7f72, 0xe8eef4, 0x547367] },
+  (h, team) => {
+    const wall = team ? 'wallBlu' : 'wallRed';
+    const house = (x0: number, x1: number, z0: number, z1: number, front: Hole[], back: Hole[], left: Hole[], right: Hole[]) => {
+      h.wall('x', z0 + 8, x0, x1, 0, 150, wall, front);
+      h.wall('x', z1 - 8, x0, x1, 0, 150, wall, back);
+      h.wall('z', x0 + 8, z0 + 16, z1 - 16, 0, 150, wall, left);
+      h.wall('z', x1 - 8, z0 + 16, z1 - 16, 0, 150, wall, right);
+      h.box(x0 - 14, 150, z0 - 14, x1 + 14, 166, z1 + 14, 'snow');
+    };
+    const door = (a: number): Hole => ({ a, b: a + 120, y0: 0, y1: 120 }), window = (a: number): Hole => ({ a, b: a + 120, y0: 44, y1: 120 });
+    house(-700, -300, 250, 610, [door(-560)], [window(-540)], [window(370)], [door(370)]);
+    h.alongX([[624, 0], [890, 0], [624, 166]], -700, -580, 'planks');
+    house(340, 780, 330, 660, [door(500)], [door(420)], [door(400)], [window(430)]);
+    h.alongZ([[326, 0], [60, 0], [326, 166]], 564, 660, 'planks');
+    h.box(-560, 0, 420, -480, 48, 500, 'crate');
+    h.box(620, 0, 480, 690, 70, 550, 'crate');
+    h.box(-150, 0, 330, 150, 50, 354, 'rockIce');
+    h.box(-120, 0, 760, -40, 70, 840, 'crate');
+    h.box(-40, 0, 780, 14, 44, 834, 'crate');
+    h.box(560, 0, 60, 584, 52, 260, 'rockIce');
+    h.box(860, 0, -40, 940, 70, 60, 'crate');
+    h.box(-930, 0, 420, -860, 48, 490, 'crate');
+    h.box(700, 0, 800, 900, 50, 824, 'rockIce');
+    for (const [x, z] of [[-240, 200], [250, 250], [-820, 760], [870, 560]]) h.prism(ngon(x, z, 22), 0, 58, 'barrel');
+  },
+  b => { b.push(extrude(ngon(0, 0, 120), 'y', 0, 40, 'concrete'), extrude(ngon(0, 0, 36), 'y', 40, 150, 'concrete')); },
+  [['health', 0.5, -420, 0, 540], ['ammo', 0.5, 440, 0, 400], ['health', 0.2, 180, 0, 100], ['health', 0.5, 560, 166, 500], ['ammo', 0.5, -500, 166, 420]]);
+
+/** Overgrown ziggurat: everybody wants the top, and everybody can see it. */
+const temple = () => arena('temple', 850, 850, 'grass', 'rockMoss',
+  { horizon: 0xe9e3b4, zenith: 0x4f9fa8, sun: 0xfff0b8, sunPower: 3.4, sky: 0xcfe8dc, bounce: 0x9fa678, fill: 2.4, rock: 0x8d9264, mesa: [0x7f9468, 0x93a478], pines: [0x4c7a3c, 0x5c8c45, 0x3f6b38] },
+  h => {
+    h.alongX([[330, 0], [520, 0], [330, 44]], -90, 90, 'stone');
+    h.alongX([[210, 44], [326, 44], [210, 88]], -90, 90, 'stone');
+    h.alongX([[100, 88], [206, 88], [100, 132]], -90, 90, 'stone');
+    for (const x of [-90, 90]) h.prism(ngon(x, 86, 14), 132, 262, 'stone');
+    h.box(560, 0, 500, 850, 96, 850, 'stone');
+    h.alongZ([[560, 0], [370, 0], [560, 96]], 600, 760, 'stone');
+    h.box(560, 96, 500, 584, 140, 590, 'stone');
+    h.box(-850, 0, 520, -600, 64, 850, 'stone');
+    h.alongX([[520, 0], [370, 0], [520, 64]], -800, -680, 'stone');
+    for (const [x, z, t] of [[480, 260, 220], [-460, 300, 220], [660, 60, 150], [-340, 640, 220], [250, 640, 90]]) h.prism(ngon(x, z, 34), 0, t, 'stone');
+    h.box(500, 0, 380, 760, 56, 410, 'stone');
+    h.box(-740, 0, 150, -560, 90, 180, 'stone');
+    h.box(-160, 0, 610, 130, 56, 640, 'stone');
+    h.box(-520, 0, 700, -450, 60, 770, 'crate');
+  },
+  b => {
+    for (const [i, r] of [330, 210, 100].entries()) b.push(extrude(rect(-r, -r, r, r), 'y', i * 44, i * 44 + 44, 'stone'));
+    b.push(extrude(rect(-130, -130, 130, 130), 'y', 262, 286, 'stone'));
+  },
+  [['health', 0.5, 0, 132, 0], ['health', 0.5, 740, 96, 700], ['ammo', 0.5, -720, 64, 700], ['ammo', 0.5, 620, 0, 220], ['health', 0.2, -440, 0, 120]]);
+
+export interface MapInfo { id: string; name: string; info: string; build: () => GameMap }
+export const MAPS: MapInfo[] = [
+  { id: 'canyon', name: 'Каньон', info: 'Большая карта с амбарами', build: canyon },
+  { id: 'port', name: 'Порт', info: 'Контейнеры, мостики и закат', build: port },
+  { id: 'village', name: 'Деревня', info: 'Заснеженные дома и крыши', build: village },
+  { id: 'temple', name: 'Храм', info: 'Маленькая арена вокруг пирамиды', build: temple },
+];
+/** King of the Hill needs a point and bases, which only the canyon has. */
+export const KOTH_MAP = 0;
+const built: GameMap[] = [];
+/** Geometry never changes, so every match and room shares one copy. */
+export const loadMap = (i: number): GameMap => (built[i] ??= MAPS[i].build());
 
 export const inBox = (p: Vec3, b: Box): boolean =>
   p.x > b.mins.x && p.x < b.maxs.x && p.y > b.mins.y && p.y < b.maxs.y && p.z > b.mins.z && p.z < b.maxs.z;

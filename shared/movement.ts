@@ -30,7 +30,6 @@ export interface PlayerState {
   vel: Vec3;
   ground: boolean;
   ducked: boolean;
-  airJumps: number;
   prevButtons: number;
   team: number;
   loadout: Loadout;
@@ -49,7 +48,7 @@ export interface PlayerState {
 export interface Shot { weapon: WeaponDef; charge: number; zoom: boolean }
 export interface StepEvents {
   fire?(shot: Shot): void;
-  jump?(double: boolean): void;
+  jump?(): void;
   land?(speed: number): void;
   reload?(w: WeaponDef): void;
 }
@@ -57,7 +56,7 @@ export interface StepEvents {
 export function newState(loadout: Loadout, team: number, pos: Vec3): PlayerState {
   const w = loadout.map(i => WEAPONS[i]);
   return {
-    pos: { ...pos }, vel: v3(), ground: false, ducked: false, airJumps: 0, prevButtons: 0, team, loadout: [...loadout], slot: 0,
+    pos: { ...pos }, vel: v3(), ground: false, ducked: false, prevButtons: 0, team, loadout: [...loadout], slot: 0,
     clip: [w[0].clip, w[1].clip, w[2].clip], ammo: [w[0].reserve, w[1].reserve, w[2].reserve],
     next: 0.3, cool: [0, 0, 0], reload: 0, spin: 0, zoom: false, charge: 0,
   };
@@ -162,7 +161,7 @@ function categorize(w: World, s: PlayerState, ev?: StepEvents): void {
   const on = t.frac < 1 && !t.startSolid && t.normal.y >= GROUND_NORMAL;
   if (on) {
     copy(s.pos, t.end);
-    if (!s.ground) { ev?.land?.(-s.vel.y); s.airJumps = 0; }
+    if (!s.ground) ev?.land?.(-s.vel.y);
     s.vel.y = 0;
   }
   s.ground = on;
@@ -252,21 +251,13 @@ export function stepPlayer(w: World, s: PlayerState, cmd: Cmd, ev?: StepEvents):
 
   s.vel.y -= GRAVITY * TICK * 0.5;
 
-  if (b & BTN.JUMP && !(s.prevButtons & BTN.JUMP) && s.spin <= 0) {
-    if (s.ground) {
-      // Speed cap applied on take-off, so bunny hopping keeps some speed but not all of it.
-      const sp = Math.hypot(s.vel.x, s.vel.z), lim = HERO.speed * BHOP_CAP;
-      if (sp > lim) { s.vel.x *= lim / sp; s.vel.z *= lim / sp; }
-      s.ground = false;
-      s.vel.y = JUMP_VEL - GRAVITY * TICK * 0.5;
-      ev?.jump?.(false);
-    } else if (s.airJumps < HERO.airJumps) {
-      s.airJumps++;
-      s.vel.x = dir.x * wish;
-      s.vel.z = dir.z * wish;
-      s.vel.y = JUMP_VEL;
-      ev?.jump?.(true);
-    }
+  if (b & BTN.JUMP && !(s.prevButtons & BTN.JUMP) && s.spin <= 0 && s.ground) {
+    // Speed cap applied on take-off, so bunny hopping keeps some speed but not all of it.
+    const sp = Math.hypot(s.vel.x, s.vel.z), lim = HERO.speed * BHOP_CAP;
+    if (sp > lim) { s.vel.x *= lim / sp; s.vel.z *= lim / sp; }
+    s.ground = false;
+    s.vel.y = JUMP_VEL - GRAVITY * TICK * 0.5;
+    ev?.jump?.();
   }
   updateDuck(w, s, (b & BTN.DUCK) !== 0);
 
