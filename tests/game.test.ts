@@ -109,7 +109,7 @@ describe('game', () => {
     expect(b.top).toBeGreaterThan(a.top);
     expect(b.top).toBeLessThan(700);
     expect(b.hp).toBeGreaterThan(95);
-    expect(b.hp).toBeLessThan(HERO.health);
+    expect(b.hp).toBeLessThan(175);
   });
 
   it('a speed hacker flooding commands gains nothing in the long run', () => {

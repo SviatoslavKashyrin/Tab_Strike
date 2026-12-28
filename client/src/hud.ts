@@ -1,7 +1,8 @@
-import { HERO, TEAM_NAMES, WEAPONS } from '../../shared/defs.ts';
+import { TEAM_NAMES, WEAPONS } from '../../shared/defs.ts';
+import { hasSides, type ModeDef, MODES } from '../../shared/modes.ts';
 import type { Vec3 } from '../../shared/math.ts';
 import { type PlayerState, weaponOf } from '../../shared/movement.ts';
-import type { KothState, RosterEntry } from '../../shared/protocol.ts';
+import type { KothState, MatchState, RosterEntry } from '../../shared/protocol.ts';
 
 /** Small DOM builder; text always goes through textContent, so names and chat cannot inject markup. */
 export function el(tag: string, cls = '', ...kids: (Node | string)[]): HTMLElement {
@@ -29,6 +30,14 @@ export class Hud {
   private capText = el('span');
   private point = el('div', 'point', this.capFill, this.capText);
   private wins = el('div', 'wins');
+  private kothBar = el('div', 'koth', this.times[0], this.point, this.times[1], this.wins);
+  private modeName = el('b');
+  private goal = el('div', 'goal');
+  private clock = el('div', 'clock');
+  private lead = el('div', 'lead');
+  private barFill = el('i');
+  private matchBar = el('div', 'match', el('div', 'top', this.modeName, this.clock), this.goal, el('div', 'bar', this.barFill), this.lead);
+  private ballot = el('div', 'ballot');
   private feed = el('div', 'feed');
   private banner = el('div', 'banner');
   private hitmark = el('div', 'hitmark');
@@ -50,13 +59,13 @@ export class Hud {
     this.chat.maxLength = 120;
     this.chat.placeholder = 'Сообщение всем';
     this.root.append(this.scope, this.hurt, this.xhair, this.hitmark, this.numbers, this.target, this.health, this.ammo,
-      el('div', 'koth', this.times[0], this.point, this.times[1], this.wins), this.feed, this.banner, this.dead, this.log, this.chat, this.net, this.board);
+      this.kothBar, this.matchBar, this.ballot, this.feed, this.banner, this.dead, this.log, this.chat, this.net, this.board);
   }
 
-  self(health: number, s: PlayerState | null): void {
+  self(health: number, max: number, s: PlayerState | null): void {
     this.root.classList.toggle('alive', !!s);
     if (!s) { this.scope.classList.remove('on'); return; }
-    const max = HERO.health, w = weaponOf(s);
+    const w = weaponOf(s);
     set(this.hp, String(health));
     this.hpFill.style.height = `${Math.min(100, (health / max) * 100)}%`;
     this.health.classList.toggle('low', health < max * 0.4);
@@ -67,7 +76,7 @@ export class Hud {
     const key = `${s.loadout}.${s.slot}`;
     if (this.slots.dataset.k !== key) {
       this.slots.dataset.k = key;
-      this.slots.replaceChildren(...s.loadout.map((id, i) => el('span', i === s.slot ? 'on' : '', `${i + 1} ${WEAPONS[id].name}`)));
+      this.slots.replaceChildren(...s.loadout.map((id, i) => (s.loadout.indexOf(id) === i ? el('span', i === s.slot ? 'on' : '', `${i + 1} ${WEAPONS[id].name}`) : '')));
     }
     this.scope.classList.toggle('on', s.zoom);
     this.xhair.classList.toggle('off', s.zoom);
@@ -89,7 +98,7 @@ export class Hud {
       this.board.classList.remove('on');
       return;
     }
-    const demo = [0, 1].map(team => ({ id: team, name: 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', team, loadout: [0, 1, 2] as [number, number, number], bot: true, k: 0, d: 0, caps: 0, alive: true, ping: 0 }));
+    const demo = [0, 1].map(team => ({ id: team, name: 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', team, loadout: [0, 1, 2] as [number, number, number], bot: true, k: 0, d: 0, caps: 0, lvl: 0, alive: true, ping: 0 }));
     for (const crit of [false, true]) {
       this.kill(demo[0], demo[1], 8, crit, crit);
       this.hit(1234567890, crit, crit, { x: 0, y: 120, z: 0 });
@@ -103,6 +112,29 @@ export class Hud {
   }
 
   team(t: number): void { this.root.dataset.team = String(t); }
+
+  match(s: MatchState, roster: RosterEntry[], me: number): void {
+    const m = MODES[s.mode], mine = roster.find(r => r.id === me), best = [...roster].sort((a, b) => b.lvl - a.lvl)[0], lvl = mine?.lvl ?? 0;
+    this.kothBar.hidden = m.kind !== 'koth';
+    this.matchBar.hidden = m.kind === 'koth';
+    set(this.modeName, m.name);
+    set(this.clock, s.over ? '' : m.rotate ? `смена ${Math.ceil(s.spin)}` : m.time ? clock(s.left) : '');
+    const alive = roster.filter(r => r.team === 1).length;
+    set(this.goal, m.kind === 'ladder' ? `Уровень ${Math.min(lvl + 1, m.goal)} из ${m.goal}`
+      : m.kind === 'infect' ? (mine?.team === 0 ? `Вы клоун. Осталось людей: ${alive}` : `Продержитесь. Осталось людей: ${alive}`)
+      : m.kind === 'jugg' ? (mine?.team === 0 ? `Вы Джаггернаут. Очки: ${lvl}` : `Убейте Джаггернаута. Очки: ${lvl}`)
+      : hasSides(m) ? `Красные ${s.teams[0]} : ${s.teams[1]} Синие` : `Убийств: ${lvl}`);
+    this.barFill.style.width = `${m.kind === 'ladder' ? (lvl / m.goal) * 100 : m.time ? (s.left / m.time) * 100 : 0}%`;
+    set(this.lead, best?.lvl && m.kind !== 'infect' ? `Лидер: ${best.id === me ? 'вы' : best.name}, ${m.kind === 'ladder' ? `уровень ${Math.min(best.lvl + 1, m.goal)}` : best.lvl}` : '');
+    this.ballot.classList.toggle('on', s.over);
+    if (!s.over) return;
+    this.ballot.replaceChildren(el('p', '', s.vote.length ? `Следующий режим: голосуйте клавишами 1, 2, 3 (${Math.ceil(s.left)})` : `Новый матч через ${Math.ceil(s.left)}`),
+      ...s.vote.map((v, i) => el('div', i === this.voted ? 'on' : '', el('b', '', `${i + 1}  ${MODES[v].name}`), el('span', '', MODES[v].info), el('em', '', `Голосов: ${s.votes[i]}`))));
+  }
+  voted = -1;
+  /** The scoreboard needs to know what the numbers mean. */
+  private rules: ModeDef = MODES[0];
+  mode(m: ModeDef): void { this.rules = m; this.root.dataset.mode = m.kind; }
 
   koth(k: KothState): void {
     for (const t of [0, 1] as const) {
@@ -129,7 +161,7 @@ export class Hud {
     const name = (r?: RosterEntry) => el('b', `t${r?.team ?? 0}`, r?.name ?? '?');
     const row = el('div', mine ? 'mine' : '');
     if (by && by !== who) row.append(name(by));
-    row.append(el('em', crit ? 'crit' : '', by && by !== who ? (crit ? 'В голову' : WEAPONS[w].name) : 'Сам себя'), name(who));
+    row.append(el('em', crit ? 'crit' : '', by && by !== who ? (crit ? `${WEAPONS[w].name}, ${WEAPONS[w].kind === 'melee' ? 'в спину' : 'в голову'}` : WEAPONS[w].name) : 'Сам себя'), name(who));
     this.feed.append(row);
     while (this.feed.children.length > 6) this.feed.firstChild!.remove();
     setTimeout(() => row.remove(), 6000);
@@ -139,7 +171,7 @@ export class Hud {
     this.hitmark.classList.toggle('kill', kill);
     this.hitmark.getAnimations().forEach(x => x.cancel());
     this.hitmark.animate([{ opacity: 1, transform: 'scale(1.3)' }, { opacity: 0, transform: 'scale(.9)' }], { duration: 280, easing: 'ease-out' });
-    const e = el('span', crit ? 'crit' : '', crit ? `КРИТ! −${dmg}` : `−${dmg}`);
+    const e = el('span', crit ? 'crit' : '', crit ? `−${dmg}!` : `−${dmg}`);
     this.numbers.append(e);
     this.pops.push({ e, p: { ...p, y: p.y + 14 }, born: performance.now() });
   }
@@ -177,12 +209,14 @@ export class Hud {
   scoreboard(show: boolean, roster: RosterEntry[], me: number): void {
     this.board.classList.toggle('on', show);
     if (!show) return;
-    this.board.replaceChildren(...[0, 1].map(t => {
-      const list = roster.filter(r => r.team === t).sort((a, b) => b.k + b.caps * 2 - a.k - a.caps * 2);
+    const koth = this.rules.kind === 'koth', ffa = this.rules.ffa === true;
+    const names = this.rules.kind === 'jugg' ? ['ДЖАГГЕРНАУТ', 'ОХОТНИКИ'] : this.rules.kind === 'infect' ? ['КЛОУНЫ', 'ВЫЖИВШИЕ'] : ffa ? ['ВСЕ ПРОТИВ ВСЕХ'] : TEAM_NAMES;
+    this.board.replaceChildren(...(ffa ? [0] : [0, 1]).map(t => {
+      const list = roster.filter(r => ffa || r.team === t).sort((a, b) => (koth ? b.k + b.caps * 2 - a.k - a.caps * 2 : b.lvl - a.lvl || b.k - a.k));
       const cells = (c: string, ...v: string[]) => el('tr', c, ...v.map(x => el('td', '', x)));
-      return el('section', `t${t}`, el('h2', '', TEAM_NAMES[t]), el('table', '',
-        cells('head', 'Игрок', 'Оружие', 'Убийства', 'Смерти', 'Захваты', 'Пинг'),
-        ...list.map(r => cells(`${r.id === me ? 'me' : ''} ${r.alive ? '' : 'off'}`, r.name, WEAPONS[r.loadout[0]].name, String(r.k), String(r.d), String(r.caps), r.bot ? 'бот' : String(r.ping)))));
+      return el('section', `t${t}`, el('h2', '', names[t]), el('table', '',
+        cells('head', 'Игрок', 'Оружие', koth ? 'Захваты' : this.rules.kind === 'ladder' ? 'Уровень' : 'Очки', 'Убийства', 'Смерти', 'Пинг'),
+        ...list.map(r => cells(`${r.id === me ? 'me' : ''} ${r.alive ? '' : 'off'}`, r.name, WEAPONS[r.loadout[0]].name, String(koth ? r.caps : this.rules.kind === 'ladder' ? Math.min(r.lvl + 1, this.rules.goal) : r.lvl), String(r.k), String(r.d), r.bot ? 'бот' : String(r.ping)))));
     }));
   }
 }

@@ -1,5 +1,5 @@
 import { shotMask } from '../shared/collision.ts';
-import { BTN, HERO, ROCKET_SPEED, TICK, WEAPONS } from '../shared/defs.ts';
+import { BTN, TICK, WEAPONS } from '../shared/defs.ts';
 import { angDelta, clamp, dist, lerp, mad, pitchTo, sub, type Vec3, v3, yawTo } from '../shared/math.ts';
 import { type Cmd, eyeH, eyePos, weaponOf } from '../shared/movement.ts';
 import type { Game, Player } from './game.ts';
@@ -48,7 +48,7 @@ export class Bot {
     if ((g.tick + this.id) % 9 === 0 || !cur?.alive) {
       let best: Player | null = null, bd = WEAPONS[p.state.loadout[0]].scope ? 4000 : 2000;
       for (const e of g.players.values()) {
-        if (!e.alive || e.team === p.team) continue;
+        if (!e.alive || !g.foe(p, e)) continue;
         const d = dist(e.state.pos, p.state.pos) * (e.id === this.target ? 0.7 : 1);
         const off = Math.abs(angDelta(this.yaw, yawTo(sub(e.state.pos, p.state.pos))));
         if (d >= bd || (off > 1.2 && d > 350 && e.id !== this.target) || !this.canSee(g, p, e)) continue;
@@ -66,13 +66,19 @@ export class Bot {
   }
 
   private pickGoal(g: Game, p: Player): Vec3 {
-    if (p.health < HERO.health * 0.4) {
+    if (p.health < g.maxHp(p) * 0.4) {
       let best: Vec3 | null = null, bd = 1300;
       g.map.pickups.forEach((k, i) => {
         const d = dist(k.pos, p.state.pos);
         if (k.kind === 'health' && !g.pickupAt[i] && d < bd) { bd = d; best = k.pos; }
       });
       if (best) return best;
+    }
+    if (g.mode.kind !== 'koth') {
+      // No objective: head for the general area of some enemy, preferably a close one.
+      const foes = [...g.players.values()].filter(e => e.alive && g.foe(p, e)).sort((a, b) => dist(a.state.pos, p.state.pos) - dist(b.state.pos, p.state.pos));
+      const e = foes[Math.floor(Math.random() ** 2 * foes.length)], r = weaponOf(p.state).kind === 'melee' ? 80 : 350;
+      return e ? v3(e.state.pos.x + (Math.random() - 0.5) * r, e.state.pos.y, e.state.pos.z + (Math.random() - 0.5) * r) : v3();
     }
     if (WEAPONS[p.state.loadout[0]].scope) {
       const list = g.map.perches[p.team as 0 | 1];
@@ -90,7 +96,7 @@ export class Bot {
     // --- navigation
     if (now > this.repath && g.pathBudget > 0) {
       g.pathBudget--;
-      const hurt = p.health < HERO.health * 0.4;
+      const hurt = p.health < g.maxHp(p) * 0.4;
       if (!this.goal || hurt || dist(this.goal, s.pos) < 90) this.goal = this.pickGoal(g, p);
       if (s.ground) this.path = g.nav.path(s.pos, this.goal, this.noise);
       this.repath = now + (this.path.length ? 2.5 + Math.random() * 2 : 0.5);
@@ -117,14 +123,15 @@ export class Bot {
     // --- fighting
     const w = weaponOf(s), sniper = !!w.scope;
     const empty = w.kind !== 'melee' && !s.clip[s.slot] && !s.ammo[s.slot];
-    const slot = empty ? (s.slot + 1) % 3 : s.slot === 2 && s.ammo[0] > 0 ? 0 : s.slot;
+    const slot = empty ? (s.loadout[0] === s.loadout[1] ? 2 : (s.slot + 1) % 3) : s.slot === 2 && s.ammo[0] > 0 ? 0 : s.slot;
     let wantYaw = node ? yawTo(v3(mx, 0, mz)) : this.yaw + Math.sin(now + this.noise) * 0.02, wantPitch = 0, turn = 6;
     if (enemy) {
       const d = dist(enemy.state.pos, s.pos), eye = eyePos(s), ep = enemy.state.pos;
-      let aim = v3(ep.x, ep.y + (w.scope && this.skill > 0.75 ? eyeH(enemy.state.ducked) : 46), ep.z);
+      let aim = v3(ep.x, ep.y + ((w.scope && this.skill > 0.75) || g.mode.headOnly ? eyeH(enemy.state.ducked) : 46), ep.z);
       if (w.kind === 'rocket') {
-        aim = mad(aim, enemy.state.vel, Math.min(0.7, d / ROCKET_SPEED) * this.skill);
-        if (enemy.state.ground && d > 150) aim.y = ep.y + 6;
+        aim = mad(aim, enemy.state.vel, Math.min(0.7, d / w.proj!.speed) * this.skill);
+        if (enemy.state.ground && d > 150 && w.proj!.radius) aim.y = ep.y + 6;
+        aim.y += 0.5 * w.proj!.grav * (d / w.proj!.speed) ** 2;
       } else aim = mad(aim, enemy.state.vel, 0.03);
       const dir = sub(aim, eye), err = lerp(0.075, 0.018, this.skill);
       wantYaw = yawTo(dir) + Math.sin(now * 2.3 + this.noise) * err;
@@ -135,7 +142,7 @@ export class Bot {
       const ready = now - this.seen > lerp(0.5, 0.22, this.skill);
       if (w.spinUp) buttons |= BTN.ALT;
       if (w.scope && !s.zoom && d > 500 && s.next <= 0 && !(s.prevButtons & BTN.ALT)) buttons |= BTN.ALT;
-      const reach = w.kind === 'melee' ? 90 : w.pellets > 4 ? 900 : 4000;
+      const reach = w.kind === 'melee' ? 90 : w.proj?.grav ? 1500 : w.pellets > 4 ? 900 : 4000;
       if (ready && d < reach && off < (w.scope ? 0.03 : 0.14) && (!w.scope || !s.zoom || s.charge > 0.12 + (1 - this.skill) * 0.4)) buttons |= BTN.FIRE;
 
       // Dodge while fighting; snipers hold still, the rest keep pushing towards their goal.

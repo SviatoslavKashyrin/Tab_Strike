@@ -42,7 +42,7 @@ export function decodeCmds(buf: ArrayBuffer): Cmd[] | null {
   return out;
 }
 
-export const FLAG = { DUCK: 1, GROUND: 2, ZOOM: 4, SPIN: 8, TEAM: 16, BOT: 32 } as const;
+export const FLAG = { DUCK: 1, GROUND: 2, ZOOM: 4, SPIN: 8, TEAM: 16, BOT: 32, SHIELD: 64 } as const;
 
 /** What everyone sees about a living player. */
 export interface NetPlayer {
@@ -137,7 +137,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
 
 // ---- JSON events ----
 
-export interface RosterEntry { id: number; name: string; team: number; loadout: Loadout; bot: boolean; k: number; d: number; caps: number; alive: boolean; ping: number }
+export interface RosterEntry { id: number; name: string; team: number; loadout: Loadout; bot: boolean; k: number; d: number; caps: number; lvl: number; alive: boolean; ping: number }
 export interface KothState {
   /** Point owner, -1 when neutral. */
   owner: number;
@@ -152,14 +152,33 @@ export interface KothState {
   score: [number, number];
 }
 
+export interface MatchState {
+  /** Index into MODES. */
+  mode: number;
+  over: boolean;
+  /** Seconds left: on the match clock, or until the next match once it is over. */
+  left: number;
+  /** Seconds until everyone's gun changes, 0 when the mode does not do that. */
+  spin: number;
+  teams: [number, number];
+  /** Winner: a player id, a team, or neither (0 and -1). */
+  winner: number;
+  winTeam: number;
+  /** Modes on the ballot, empty when this room always plays one mode. */
+  vote: number[];
+  votes: number[];
+}
+
 export type GameEvent =
   | { t: 'welcome'; id: number; room: string; tick: number }
   | { t: 'roster'; players: RosterEntry[] }
   | { t: 'koth'; s: KothState }
+  | { t: 'match'; s: MatchState }
+  | { t: 'gun'; w: number }
   | { t: 'spawn'; id: number }
   | { t: 'shot'; id: number; w: number; seq: number; o: Vec3; yaw: number; pitch: number }
-  | { t: 'rocket'; id: number; owner: number; seq: number; o: Vec3; v: Vec3; tick: number }
-  | { t: 'boom'; id: number; p: Vec3; owner: number; seq: number }
+  | { t: 'rocket'; id: number; owner: number; w: number; seq: number; o: Vec3; v: Vec3; tick: number }
+  | { t: 'boom'; id: number; w: number; p: Vec3; owner: number; seq: number }
   | { t: 'hit'; dmg: number; crit: boolean; kill: boolean; p: Vec3 }
   | { t: 'hurt'; dmg: number; from: Vec3 }
   | { t: 'kill'; id: number; by: number; w: number; crit: boolean; p: Vec3; push: Vec3 }
@@ -172,5 +191,6 @@ export type GameEvent =
 export type ClientMsg =
   | { t: 'join'; name: string; loadout: Loadout; team: number }
   | { t: 'loadout'; loadout: Loadout }
+  | { t: 'vote'; i: number }
   | { t: 'chat'; msg: string }
   | { t: 'ping'; c: number; rtt: number };

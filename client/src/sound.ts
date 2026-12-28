@@ -88,6 +88,7 @@ export class Sound {
       case 'hit': this.tone(d, 0.35, 0.08, 1250, 900, 'triangle'); break;
       case 'crit': this.tone(d, 0.4, 0.3, 1700, 1650, 'triangle'); this.tone(d, 0.3, 0.35, 2550, 2500, 'sine', 0.03); break;
       case 'kill': this.tone(d, 0.35, 0.12, 880, 860, 'triangle'); this.tone(d, 0.35, 0.25, 1320, 1300, 'triangle', 0.09); break;
+      case 'level': this.tone(d, 0.22, 0.09, 700, 720, 'triangle'); this.tone(d, 0.22, 0.14, 1050, 1060, 'triangle', 0.07); break;
       case 'hurt': this.burst(d, 0.4, 0.12, 900, 200); break;
       case 'pickup': this.tone(d, 0.25, 0.1, 620, 640, 'triangle'); this.tone(d, 0.25, 0.16, 930, 940, 'triangle', 0.08); break;
       case 'dry': this.burst(d, 0.12, 0.03, 2400, 2000, 'bandpass'); break;

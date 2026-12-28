@@ -2,11 +2,12 @@ import * as THREE from 'three/webgpu';
 import './style.css';
 import { shotMask } from '../../shared/collision.ts';
 import { pelletDirs, rocketLaunch, SHOT_RANGE } from '../../shared/combat.ts';
-import { BTN, HERO, INTERP, TEAM_NAMES, TICK, WEAPONS, type WeaponDef } from '../../shared/defs.ts';
+import { BTN, INTERP, TEAM_NAMES, TICK, WEAPONS, type WeaponDef } from '../../shared/defs.ts';
 import { buildMap } from '../../shared/map.ts';
 import { angDelta, clone, dist, lerp, lerpV, mad, sub, type Vec3, v3, viewDir, yawTo } from '../../shared/math.ts';
+import { hasSides, maxHealth, type ModeDef, MODES, spawnYaw } from '../../shared/modes.ts';
 import { type Cmd, eyeH, eyePos, type PlayerState, stepPlayer, weaponOf } from '../../shared/movement.ts';
-import { type ClientMsg, decodeSnapshot, encodeCmds, FLAG, type GameEvent, type KothState, type RosterEntry } from '../../shared/protocol.ts';
+import { type ClientMsg, decodeSnapshot, encodeCmds, FLAG, type GameEvent, type KothState, type MatchState, type RosterEntry } from '../../shared/protocol.ts';
 import { Actors, releaseFigure, takeFigure } from './actors.ts';
 import { Fx } from './fx.ts';
 import { Hud } from './hud.ts';
@@ -50,6 +51,10 @@ let self: PlayerState | null = null, prevPos = v3(), health = 0;
 let pending: Cmd[] = [], seq = 0, acc = 0;
 let err = v3(), eye = 68, stepOff = 0, punch = 0, stride = 0;
 let clockOff: number | null = null, rtt = 0, respawnAt = 0, killer = 0;
+let match: MatchState | null = null, roomMode = '';
+const rules = (): ModeDef => MODES[match?.mode ?? 0];
+/** Which team a shot passes through: nobody in a free-for-all, except the shooter. */
+const friends = (id: number) => (rules().ffa ? -1 : teamOf(id));
 let roster: RosterEntry[] = [], koth: KothState | null = null;
 let deathCam = v3(), typing = false;
 const now = () => performance.now() / 1000;
@@ -71,17 +76,17 @@ function drawShot(id: number, w: WeaponDef, seqNo: number, o: Vec3, yaw: number,
   const mine = id === me, t = teamOf(id), a = actors.get(id);
   if (!mine && !a?.now) return;
   a?.fig.shoot();
-  sound?.play(`w${w.id}`, mine ? undefined : o);
+  sound?.play(`w${w.snd ?? w.id}`, mine ? undefined : o);
   if (w.kind === 'melee') return;
   const from = muzzlePos(id, w), dir = viewDir(yaw, pitch);
-  if (!mine || !self?.zoom) fx.muzzle(from, dir, mine ? 1.3 : w.id === 3 ? 6 : 4);
+  if (!mine || !self?.zoom) fx.muzzle(from, dir, mine ? 1.3 : w.id === 3 ? 6 : w.proj && !w.proj.radius ? 1.5 : 4);
   if (w.kind === 'rocket') return;
   pelletDirs(w, seqNo, yaw, pitch).forEach((d, i) => {
-    const end = mad(o, d, SHOT_RANGE), tr = world.ray(o, end, shotMask(t)), h = actors.hit(o, tr.end, t);
+    const end = mad(o, d, SHOT_RANGE), tr = world.ray(o, end, shotMask(t)), h = actors.hit(o, tr.end, friends(id), id);
     const at = h ? lerpV(o, tr.end, h.frac) : tr.end;
     if (h) fx.hit(at, TEAM_COLOR[h.team], w.pellets > 4 ? 1 : 3);
     else if (tr.frac < 1 && tr.brush?.mat !== 'clip') fx.impact(at, tr.normal);
-    if (w.scope) fx.beam(from, at, t ? 0x9fd4ff : 0xffc0a0);
+    if (w.scope || w.beam) fx.beam(from, at, w.beam ? 0x59d5e8 : t ? 0x9fd4ff : 0xffc0a0);
     else if (i % 2 === 0) fx.tracer(from, at, 0xffe2a0, mine ? 0.3 : 0.6);
   });
 }
@@ -89,13 +94,13 @@ function drawShot(id: number, w: WeaponDef, seqNo: number, o: Vec3, yaw: number,
 function localFire(w: WeaponDef, c: Cmd): void {
   if (!self) return;
   const o = eyePos(self);
-  kick = w.id === 6 ? 0.25 : 1;
+  kick = w.interval < 0.13 ? 0.3 : 1;
   if (w.kind === 'melee') swing = 1;
   punch += w.pellets > 4 || w.scope ? 0.022 : w.kind === 'rocket' ? 0.014 : 0.002;
   drawShot(me, w, c.seq, o, c.yaw, c.pitch);
   if (w.kind === 'rocket') {
-    const r = rocketLaunch(world, o, c.yaw, c.pitch, team);
-    fx.rocket(0, me, c.seq, team, r.o, r.v, muzzlePos(me, w));
+    const r = rocketLaunch(world, o, c.yaw, c.pitch, team, w.proj!.speed);
+    fx.rocket(w, 0, me, c.seq, team, r.o, r.v, muzzlePos(me, w));
   }
 }
 
@@ -107,6 +112,8 @@ function connect(): void {
   const url = new URL('/ws', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('room', new URLSearchParams(location.search).get('room') ?? 'main');
+  url.searchParams.set('mode', roomMode = settings.mode);
+  match = null;
   const s = sock = new WebSocket(url);
   s.binaryType = 'arraybuffer';
   s.onopen = () => send({ t: 'join', name: settings.name, loadout: settings.loadout, team: -1 });
@@ -146,20 +153,42 @@ function onSnapshot(buf: ArrayBuffer): void {
     eye = eyeH(next.ducked);
     // First state of a new life: face the middle of the map.
     team = next.team;
-    input.yaw = team === 0 ? Math.PI : 0;
+    input.yaw = spawnYaw(next.pos);
     input.pitch = 0;
     input.slot = 0;
   }
   self = next;
+  input.single = next.loadout[0] === next.loadout[1];
 }
 const copyTo = (a: Vec3, b: Vec3) => { a.x = b.x; a.y = b.y; a.z = b.z; };
 
-function explode(p: Vec3): void {
+function explode(p: Vec3, w: WeaponDef): void {
+  if (!w.proj!.radius) { fx.splat(p, w.proj!.look); return; }
   fx.explosion(p);
   sound?.play('boom', p);
   const g = world.ray(p, v3(p.x, p.y - 30, p.z), 1);
   if (g.frac < 1) fx.decal(g.end, g.normal, 38);
   if (self) punch += 0.05 * Math.max(0, 1 - dist(p, self.pos) / 450);
+}
+
+function onMatch(s: MatchState): void {
+  const old = match, m = MODES[s.mode];
+  match = s;
+  if (!old || old.mode !== s.mode || (old.over && !s.over)) {
+    for (const r of [...fx.rockets]) fx.removeRocket(r);
+    koth = null;
+    stage.setPoint(-1, -1, 0, true);
+    hud.mode(m);
+    hud.voted = -1;
+    hud.say(`${m.name}. ${m.info}`, '', 5000);
+  }
+  if (s.over && !old?.over && m.kind !== 'koth') {
+    const win = s.winTeam >= 0 ? s.winTeam === team : s.winner === me, name = who(s.winner)?.name;
+    const side = m.kind === 'infect' ? ['Клоуны победили', 'Выжившие победили'][s.winTeam] : hasSides(m) && s.winTeam >= 0 ? `Победили ${TEAM_NAMES[s.winTeam].toLowerCase()}` : '';
+    hud.say(s.winner === me ? 'Вы победили!' : [side, name && `Победитель: ${name}`].filter(Boolean).join('. ') || 'Ничья', win ? 'good' : 'bad', 9000);
+    sound?.play(win ? 'good' : 'bad');
+  }
+  hud.match(s, roster, me);
 }
 
 function onEvent(e: GameEvent): void {
@@ -171,13 +200,21 @@ function onEvent(e: GameEvent): void {
       pending = [];
       hud.root.classList.add('play');
       menu.ready(true);
-      hud.say('Захватите точку в центре и удержите её', '', 5000);
       break;
     case 'roster':
-      roster = e.players;
+      // In a free-for-all everyone else wears the enemy colour.
+      roster = e.players.map(r => (rules().ffa && r.id !== me ? { ...r, team: 1 } : r));
       team = who(me)?.team ?? team;
       hud.team(team);
       actors.keep(new Set(roster.map(r => r.id)));
+      if (match) hud.match(match, roster, me);
+      break;
+    case 'match': onMatch(e.s); break;
+    case 'gun':
+      input.slot = 0;
+      input.prevSlot = 2;
+      hud.say(WEAPONS[e.w].name, e.w === 11 || e.w === 12 ? 'good' : '', 1300);
+      sound?.play('level');
       break;
     case 'koth': {
       if (koth && koth.unlock > 0 && e.s.unlock <= 0) { hud.say('Точка открыта'); sound?.play('unlock'); }
@@ -205,14 +242,14 @@ function onEvent(e: GameEvent): void {
     case 'rocket': {
       const mine = e.owner === me ? fx.rockets.find(r => r.owner === me && r.seq === e.seq) : undefined;
       if (mine) mine.id = e.id;
-      else fx.rocket(e.id, e.owner, e.seq, teamOf(e.owner), e.o, e.v);
+      else fx.rocket(WEAPONS[e.w], e.id, e.owner, e.seq, teamOf(e.owner), e.o, e.v);
       break;
     }
     case 'boom': {
       const r = fx.rockets.find(x => x.id === e.id) ?? fx.rockets.find(x => x.owner === e.owner && x.seq === e.seq);
       const shown = r?.done && r.owner === me;
       if (r) fx.removeRocket(r);
-      if (!shown) explode(e.p);
+      if (!shown) explode(e.p, WEAPONS[e.w]);
       break;
     }
     case 'hit':
@@ -377,16 +414,16 @@ function frame(): void {
   placeGun(dt);
   camera.updateMatrixWorld();
   fx.update(dt, (a, b, r) => {
-    const tm = teamOf(r.owner), tr = world.ray(a, b, shotMask(tm)), h = actors.hit(a, tr.end, tm);
+    const tm = teamOf(r.owner), skip = friends(r.owner), tr = world.ray(a, b, shotMask(tm)), h = actors.hit(a, tr.end, skip, r.owner);
     return h ? lerpV(a, tr.end, h.frac) : tr.frac < 1 ? tr.end : null;
-  }, (r, at) => { if (r.owner === me) explode(at); });
+  }, (r, at) => { if (r.owner === me) explode(at, r.w); });
   stage.update(t, camera.position);
 
   const c = clone(camera.position), f = viewDir(input.yaw, input.pitch);
   sound?.listener(c, f);
   sound?.whine(self?.spin ?? 0);
   if (joined) {
-    hud.self(health, self);
+    hud.self(health, maxHealth(rules(), team), self);
     hud.update(project);
     hud.scoreboard(input.scores, roster, me);
     hud.respawn(self || !respawnAt ? null : respawnAt - t);
@@ -403,6 +440,8 @@ async function enter(): Promise<void> {
   sound ??= new Sound();
   sound.resume();
   sound.volume(settings.volume);
+  // Picking another mode means moving to another room.
+  if (sock && roomMode !== settings.mode) { const s = sock; sock = null; joined = false; self = null; clockOff = null; pending = []; respawnAt = 0; actors.keep(new Set()); s.close(); }
   if (joined) send({ t: 'loadout', loadout: settings.loadout });
   if (!joined && (!sock || sock.readyState > WebSocket.OPEN)) connect();
   try { await input.lock(); } catch { menu.error('Браузер ещё не отпустил мышь. Подождите секунду и нажмите снова.'); }
@@ -415,6 +454,11 @@ menu.onChange = () => {
 input.onLock = on => { menu.show(!on); if (on) menu.error(''); };
 input.onKey = code => {
   if (!input.locked) return false;
+  if (match?.over && match.vote.length && /^Digit[123]$/.test(code)) {
+    hud.voted = Number(code[5]) - 1;
+    send({ t: 'vote', i: hud.voted });
+    return true;
+  }
   if (code === 'KeyB') { document.exitPointerLock(); return true; }
   if (code === 'KeyF') { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); return true; }
   if (code === 'KeyY' || code === 'Enter') {
@@ -451,7 +495,7 @@ async function warmUp(): Promise<void> {
   hud.rehearse(true);
   hud.update(() => ({ x: 300, y: 300 }));
   fx.explosion(v3(0, -400, 0));
-  const r = fx.rocket(0, 0, 0, 0, v3(0, -400, 0), v3(1, 0, 0));
+  const r = fx.rocket(WEAPONS[3], 0, 0, 0, 0, v3(0, -400, 0), v3(1, 0, 0));
   for (let i = 0; i < 6; i++) { view.render(); await pause(); }
   fx.removeRocket(r);
   for (const f of cast) { f.root.traverse(o => { o.frustumCulled = true; }); releaseFigure(f); }
@@ -465,5 +509,5 @@ menu.ready(false);
 void view.renderer.setAnimationLoop(frame);
 
 if (import.meta.env.DEV) {
-  Object.assign(window, { game: { input, actors, view, camera, get self() { return self; }, get err() { return err; }, get fps() { return fps; }, get koth() { return koth; }, get team() { return team; }, hero: HERO } });
+  Object.assign(window, { game: { input, actors, view, camera, get self() { return self; }, get err() { return err; }, get fps() { return fps; }, get koth() { return koth; }, get team() { return team; }, get match() { return match; } } });
 }

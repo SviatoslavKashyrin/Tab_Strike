@@ -113,4 +113,19 @@ button:hover { background: #6e5b4e; }
 .panel label { display: grid; gap: 2px; font-size: 16px; } .panel input[type=range] { width: 150px; accent-color: var(--hot); }
 .keys { font-size: 16px; opacity: .85; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 2px 18px; } .keys b { color: var(--hot); }
 .err { color: #ffb4a3; font-weight: 700; min-height: 1.35em; }
-@media (max-width: 700px) { .weapons { grid-template-columns: repeat(2, 1fr); } }
+[hidden] { display: none !important; }
+.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.modes button { padding: 9px 12px; text-align: left; font: 16px/1.25 var(--display); }
+.modes .on { background: var(--paper); color: var(--ink); }
+.panel h3 { font: 20px/1 var(--display); }
+.match { top: 16px; left: 50%; transform: translateX(-50%); width: 330px; padding: 8px 16px 10px; border-radius: 6px; background: var(--card); text-align: center; }
+.match .top { display: flex; justify-content: space-between; min-height: 24px; }
+.match .clock { font: 18px/24px var(--display); font-variant-numeric: tabular-nums; color: var(--hot); }
+.match .goal { font: 22px/1.25 var(--display); }
+.match .bar { height: 6px; margin: 6px 0 4px; border-radius: 3px; background: #15110f; overflow: hidden; } .match .bar i { display: block; height: 100%; background: var(--hot); transition: width .2s; }
+.match .lead { font-size: 15px; opacity: .85; min-height: 1.35em; }
+.ballot { top: 40%; left: 50%; transform: translateX(-50%); width: min(860px, 94vw); display: none; grid-template-columns: repeat(3, 1fr); gap: 10px; } .ballot.on { display: grid; }
+.ballot p { grid-column: 1 / -1; text-align: center; font-weight: 700; text-shadow: 0 1px 4px #000; }
+.ballot div { display: grid; gap: 4px; align-content: start; background: var(--card); border-radius: 6px; padding: 14px 16px; border: 3px solid transparent; } .ballot .on { border-color: var(--hot); }
+.ballot div b { font: 20px/1.2 var(--display); } .ballot em { font-style: normal; color: var(--hot); font-weight: 700; }
+@media (max-width: 700px) { .modes { grid-template-columns: repeat(2, 1fr); } .weapons { grid-template-columns: repeat(2, 1fr); } }

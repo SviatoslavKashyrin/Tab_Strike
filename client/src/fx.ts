@@ -1,14 +1,14 @@
 import * as THREE from 'three/webgpu';
 import { type Vec3 } from '../../shared/math.ts';
-import { ROCKET_SPEED } from '../../shared/defs.ts';
+import type { WeaponDef } from '../../shared/defs.ts';
 import { figureMat, glowMat, puffMat } from './materials.ts';
-import { rocketGeo } from './models.ts';
+import { projGeo } from './models.ts';
 
 interface Blob { p: THREE.Vector3; v: THREE.Vector3; life: number; max: number; size: number; grow: number; drag: number; grav: number; stretch?: THREE.Quaternion; len?: number }
 
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Sc = new THREE.Vector3(), FWD = new THREE.Vector3(0, 0, 1), C = new THREE.Color();
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const AHEAD = new THREE.Vector3(0, 0, -1), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /** Solid cartoon blobs that shrink away, so there is no transparency to sort. One draw call per pool. */
 class Pool {
@@ -49,7 +49,7 @@ class Pool {
   }
 }
 
-export interface RocketFx { id: number; owner: number; seq: number; mesh: THREE.Mesh; v: THREE.Vector3; smoke: number; age: number; done: boolean }
+export interface RocketFx { id: number; owner: number; seq: number; w: WeaponDef; mesh: THREE.Mesh; v: THREE.Vector3; smoke: number; age: number; done: boolean }
 
 export class Fx {
   private smoke: Pool;
@@ -125,6 +125,12 @@ export class Fx {
     this.flash.intensity = Math.max(this.flash.intensity, power * 5);
   }
 
+  /** An arrow, snowball or plasma bolt reaching its target. */
+  splat(p: Vec3, look: string): void {
+    const c = look === 'snow' ? 0xf4f8fc : look === 'plasma' ? 0x8df06a : 0xd8c2a0;
+    for (let i = 0; i < 6; i++) this.puff(p, c, rand(1.5, 3), rand(0.25, 0.5), [rand(-110, 110), rand(0, 140), rand(-110, 110)], 0, 2, 400);
+  }
+
   explosion(p: Vec3): void {
     for (let i = 0; i < 16; i++) {
       const a = Math.random() * 6.283, u = rand(-0.4, 1), s = Math.sqrt(1 - u * u), v = rand(150, 420);
@@ -142,17 +148,17 @@ export class Fx {
     for (let i = 0; i < 40; i++) this.puff(p, i % 3 ? color : 0xfff1d6, rand(1.5, 3.4), rand(1, 2), [rand(-220, 220), rand(200, 520), rand(-220, 220)], 0, 0.8, 500);
   }
 
-  rocket(id: number, owner: number, seq: number, team: number, o: Vec3, v: Vec3, visualFrom?: Vec3): RocketFx {
-    const mesh = this.spare.pop() ?? new THREE.Mesh(rocketGeo(team), figureMat);
-    mesh.geometry = rocketGeo(team);
+  rocket(w: WeaponDef, id: number, owner: number, seq: number, team: number, o: Vec3, v: Vec3, visualFrom?: Vec3): RocketFx {
+    const mesh = this.spare.pop() ?? new THREE.Mesh(projGeo(w.proj!.look, team), figureMat);
+    mesh.geometry = projGeo(w.proj!.look, team);
     mesh.visible = true;
     mesh.position.set(o.x, o.y, o.z);
     if (visualFrom) mesh.position.set(visualFrom.x, visualFrom.y, visualFrom.z);
     const vel = new THREE.Vector3(v.x, v.y, v.z);
-    if (visualFrom) vel.add(new THREE.Vector3(o.x, o.y, o.z).sub(mesh.position)).setLength(ROCKET_SPEED);
+    if (visualFrom) vel.add(new THREE.Vector3(o.x, o.y, o.z).sub(mesh.position)).setLength(w.proj!.speed);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), vel.clone().normalize());
     this.scene.add(mesh);
-    const r: RocketFx = { id, owner, seq, mesh, v: vel, smoke: 0, age: 0, done: false };
+    const r: RocketFx = { w, id, owner, seq, mesh, v: vel, smoke: 0, age: 0, done: false };
     this.rockets.push(r);
     return r;
   }
@@ -171,7 +177,10 @@ export class Fx {
       const a = r.mesh.position.clone(), b = a.clone().addScaledVector(r.v, dt), at = hitTest(a, b, r);
       if (at) { r.done = true; r.mesh.visible = false; onLocalHit(r, at); continue; }
       r.mesh.position.copy(b);
+      const p = r.w.proj!;
+      if (p.grav) { r.v.y -= p.grav * dt; r.mesh.quaternion.setFromUnitVectors(AHEAD, r.v.clone().normalize()); }
       r.mesh.rotateZ(dt * 9);
+      if (!p.radius) continue; // only explosives trail smoke
       for (r.smoke += dt; r.smoke > 0.014; r.smoke -= 0.014) {
         const back = b.clone().addScaledVector(r.v, -0.012);
         this.puff(back, 0xcfc4b4, rand(2.4, 4), rand(0.35, 0.6), [rand(-14, 14), rand(-8, 20), rand(-14, 14)], 1);

@@ -188,7 +188,8 @@ export class Actors {
         };
         a.fig.pose(a.now, dt);
       }
-      a.fig.root.visible = a.now !== null;
+      // A freshly spawned player blinks while protected.
+      a.fig.root.visible = a.now !== null && !(a.now.flags & FLAG.SHIELD && performance.now() % 200 < 80);
     }
     this.debris = this.debris.filter(d => {
       d.life -= dt;
@@ -218,10 +219,10 @@ export class Actors {
   }
 
   /** Nearest visible player crossed by the segment. Cosmetic only: the server decides real hits. */
-  hit(a: Vec3, b: Vec3, skipTeam: number): { id: number; frac: number; p: NetPlayer; team: number } | null {
+  hit(a: Vec3, b: Vec3, skipTeam: number, skipId = 0): { id: number; frac: number; p: NetPlayer; team: number } | null {
     let best: { id: number; frac: number; p: NetPlayer; team: number } | null = null;
     for (const [id, x] of this.map) {
-      if (!x.now || x.fig.team === skipTeam) continue;
+      if (!x.now || id === skipId || x.fig.team === skipTeam) continue;
       const q = x.now.pos, h = x.now.flags & FLAG.DUCK ? DUCK_H : HULL_H;
       const f = rayBox(a, b, v3(q.x - 19, q.y, q.z - 19), v3(q.x + 19, q.y + h, q.z + 19));
       if (f < (best?.frac ?? 1)) best = { id, frac: f, p: x.now, team: x.fig.team };

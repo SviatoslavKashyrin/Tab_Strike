@@ -63,6 +63,14 @@ export function newState(loadout: Loadout, team: number, pos: Vec3): PlayerState
   };
 }
 
+/** Swap the weapons of a living player, fully loaded. */
+export function rearm(s: PlayerState, loadout: Loadout): void {
+  const n = newState(loadout, s.team, s.pos);
+  s.loadout = n.loadout; s.clip = n.clip; s.ammo = n.ammo; s.cool = n.cool; s.next = n.next;
+  s.slot = s.reload = s.spin = s.charge = 0;
+  s.zoom = false;
+}
+
 export const weaponOf = (s: PlayerState): WeaponDef => WEAPONS[s.loadout[s.slot]];
 export const hullH = (ducked: boolean): number => (ducked ? DUCK_H : HULL_H);
 export const eyeH = (ducked: boolean): number => (ducked ? DUCK_EYE : HERO.eye);
@@ -175,8 +183,10 @@ function updateDuck(w: World, s: PlayerState, want: boolean): void {
 }
 
 function stepWeapon(s: PlayerState, cmd: Cmd, ev?: StepEvents): void {
-  if (cmd.slot !== s.slot && cmd.slot >= 0 && cmd.slot < 3) {
-    s.slot = cmd.slot;
+  // The same weapon in two slots counts as one, so "switching" between them does nothing.
+  const want = s.loadout.indexOf(s.loadout[cmd.slot]);
+  if (want !== s.slot && want >= 0) {
+    s.slot = want;
     s.next = Math.max(0.45, s.cool[s.slot]);
     s.reload = s.spin = s.charge = 0;
     s.zoom = false;
@@ -193,8 +203,8 @@ function stepWeapon(s: PlayerState, cmd: Cmd, ev?: StepEvents): void {
   if (w.spinUp) s.spin = clamp(s.spin + (fire || alt ? TICK / w.spinUp : -TICK / 0.5), 0, 1);
 
   const loaded = w.kind === 'melee' || (w.clip ? s.clip[i] > 0 : s.ammo[i] > 0);
-  if (fire && loaded && s.next <= 1e-6 && (!w.spinUp || s.spin >= 1) && (s.reload <= 0 || w.single)) {
-    s.reload = 0;
+  if (fire && loaded && s.next <= 1e-6 && (!w.spinUp || s.spin >= 1)) {
+    s.reload = 0; // a loaded weapon always fires: the shot interrupts the reload
     s.next = s.cool[i] = w.interval;
     if (w.kind !== 'melee') { if (w.clip) s.clip[i]--; else s.ammo[i]--; }
     ev?.fire?.({ weapon: w, charge: s.charge, zoom: s.zoom });

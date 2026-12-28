@@ -12,6 +12,8 @@ export class Nav {
   nodes: NavNode[] = [];
   private cols = new Map<string, number[]>();
   private waves: Float64Array;
+  /** Every spot a player can walk to. */
+  walkable: Vec3[] = [];
 
   constructor(map: GameMap) {
     const w = map.world, h = HULL_H / 2, mask = playerMask(0) & playerMask(1);
@@ -61,6 +63,7 @@ export class Nav {
       for (const l of this.nodes[n].links) stack.push(l.to);
     }
     for (const [key, list] of this.cols) this.cols.set(key, list.filter(n => seen.has(n)));
+    this.walkable = [...seen].map(n => this.nodes[n].pos);
     this.waves = new Float64Array(this.nodes.flatMap(({ pos: q }) => [Math.sin(q.x * 0.004), Math.cos(q.x * 0.004), Math.sin(q.z * 0.003), Math.cos(q.z * 0.003)]));
   }
 

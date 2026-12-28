@@ -14,6 +14,8 @@ export class Input {
   slot = 0;
   prevSlot = 1;
   zoomed = false;
+  /** One gun and one melee weapon: slot 2 does not exist. */
+  single = false;
   scores = false;
   locked = false;
   /** True when the OS pointer acceleration is bypassed. */
@@ -63,7 +65,7 @@ export class Input {
       this.turn(m.movementX, m.movementY);
     });
     addEventListener('mousemove', e => { if (this.locked && !this.unbatched) this.turn(e.movementX, e.movementY); });
-    addEventListener('wheel', e => { if (this.locked && e.deltaY) this.select((this.slot + (e.deltaY > 0 ? 1 : 2)) % 3); }, { passive: true });
+    addEventListener('wheel', e => { if (this.locked && e.deltaY) this.select(this.single ? 2 - this.slot : (this.slot + (e.deltaY > 0 ? 1 : 2)) % 3); }, { passive: true });
     // Ctrl is crouch: ask before Ctrl+W closes a running match.
     addEventListener('beforeunload', e => { if (this.locked) e.preventDefault(); });
   }
@@ -76,7 +78,10 @@ export class Input {
     this.pitch = clamp(this.pitch - dy * k, -1.55, 1.55);
   }
 
-  select(s: number): void { if (s !== this.slot) { this.prevSlot = this.slot; this.slot = s; } }
+  select(s: number): void {
+    if (this.single && s === 1) s = 2;
+    if (s !== this.slot) { this.prevSlot = this.slot; this.slot = s; }
+  }
   release(): void { this.held.clear(); this.mouse = this.tapped = 0; this.scores = false; }
 
   async lock(): Promise<void> {

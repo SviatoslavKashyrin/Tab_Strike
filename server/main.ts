@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { cleanLoadout, TICK } from '../shared/defs.ts';
 import { type ClientMsg, decodeCmds, encodeSnapshot, type GameEvent } from '../shared/protocol.ts';
+import { modeIndex } from '../shared/modes.ts';
 import { Game, type Player } from './game.ts';
 
 const PROD = process.argv.includes('--prod');
@@ -17,10 +18,12 @@ const MAX_BACKLOG = 256 * 1024;
 
 class Room {
   name: string;
-  game = new Game();
+  game: Game;
   socks = new Map<number, WebSocket>();
-  constructor(name: string) {
+  constructor(name: string, mode: string) {
     this.name = name;
+    // 'all' starts with Standard and lets players vote on every next mode.
+    this.game = mode === 'all' ? new Game(undefined, 'standard', true) : new Game(undefined, mode);
     this.game.onEvent = (to, ev, except) => {
       const msg = JSON.stringify(ev);
       if (to !== null) this.socks.get(to)?.send(msg);
@@ -35,6 +38,7 @@ class Room {
 }
 const rooms = new Map<string, Room>();
 const cleanRoom = (s: string | null) => (s ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24) || 'main';
+const cleanMode = (s: string | null) => (s && modeIndex(s) >= 0 ? s : 'all');
 const cleanText = (s: unknown, max: number) => (typeof s === 'string' ? s.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, max) : '');
 
 // ---- http ----
@@ -69,15 +73,18 @@ if (PROD) {
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
 http.on('upgrade', (req, sock, head) => {
-  const url = new URL(req.url ?? '/', 'http://x');
+  let url: URL;
+  try { url = new URL(req.url ?? '/', 'http://x'); } catch { sock.destroy(); return; }
   if (url.pathname !== '/ws') { if (PROD) sock.destroy(); return; }
   // Only our own page may open a game socket.
   const origin = req.headers.origin;
   if (origin && URL.canParse(origin) && new URL(origin).host !== req.headers.host) { sock.destroy(); return; }
-  wss.handleUpgrade(req, sock, head, ws => connect(ws, cleanRoom(url.searchParams.get('room'))));
+  wss.handleUpgrade(req, sock, head, ws => connect(ws, cleanRoom(url.searchParams.get('room')), cleanMode(url.searchParams.get('mode'))));
 });
 
-function connect(ws: WebSocket, roomName: string): void {
+function connect(ws: WebSocket, base: string, mode: string): void {
+  // Each mode of a room name is its own room, so an invite link always leads to the same match.
+  const roomName = `${base}:${mode}`;
   let room = rooms.get(roomName), me: Player | null = null, budget = 200;
   ws.binaryType = 'arraybuffer';
   const send = (ev: GameEvent) => ws.send(JSON.stringify(ev));
@@ -97,20 +104,24 @@ function connect(ws: WebSocket, roomName: string): void {
     try { m = JSON.parse(data instanceof ArrayBuffer ? new TextDecoder().decode(data) : data.toString()); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (m.t === 'join' && !me) {
+      room = rooms.get(roomName);
       if (!room) {
         if (rooms.size >= MAX_ROOMS) { ws.close(4001, 'Сервер заполнен'); return; }
-        rooms.set(roomName, room = new Room(roomName));
+        rooms.set(roomName, room = new Room(roomName, mode));
       }
       me = room.game.addPlayer(cleanText(m.name, 18) || 'Игрок', cleanLoadout(m.loadout), Number(m.team));
       if (!me) { ws.close(4001, 'Комната заполнена'); return; }
       room.socks.set(me.id, ws);
       send({ t: 'welcome', id: me.id, room: roomName, tick: room.game.tick });
-      send({ t: 'koth', s: room.game.koth });
-      room.game.pickupAt.forEach((at, i) => { if (at) send({ t: 'pickup', i, up: false, by: 0 }); });
+      send({ t: 'match', s: room.game.match });
+      if (room.game.mode.kind === 'koth') send({ t: 'koth', s: room.game.koth });
+      room.game.pickupAt.forEach((at, i) => send({ t: 'pickup', i, up: !at, by: 0 }));
     } else if (!me || !room) {
       return;
     } else if (m.t === 'loadout') {
       room.game.setLoadout(me, cleanLoadout(m.loadout));
+    } else if (m.t === 'vote') {
+      room.game.castVote(me, m.i);
     } else if (m.t === 'ping') {
       if (Number.isFinite(m.c)) send({ t: 'pong', c: m.c });
       if (Number.isFinite(m.rtt)) me.ping = Math.max(0, Math.min(999, Math.round(m.rtt)));

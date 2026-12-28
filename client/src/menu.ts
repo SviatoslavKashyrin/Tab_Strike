@@ -1,4 +1,5 @@
-import { fitsSlot, WEAPONS } from '../../shared/defs.ts';
+import { fitsSlot, LOADOUT_WEAPONS, MELEE_SLOT, WEAPONS } from '../../shared/defs.ts';
+import { MODES } from '../../shared/modes.ts';
 import { el } from './hud.ts';
 import { saveSettings, settings } from './settings.ts';
 
@@ -9,6 +10,10 @@ export class Menu {
   private err = el('div', 'err');
   private cards: HTMLElement[];
   private slots: HTMLElement[];
+  private modes = new Map<string, HTMLElement>();
+  private about = el('p', 'hint');
+  private slotbar: HTMLElement;
+  private gear = el('h3');
   /** Slot that the next picked weapon goes into. */
   private active = 0;
   onPlay: () => void = () => {};
@@ -20,11 +25,18 @@ export class Menu {
       b.addEventListener('click', () => { this.active = i; this.sync(); });
       return b;
     });
-    this.cards = WEAPONS.map(w => {
+    this.cards = LOADOUT_WEAPONS.map(w => {
       const b = el('button', '', el('b', '', w.name), el('span', '', w.info));
       b.addEventListener('click', () => { this.pick(w.id); this.sync(); });
       return b;
     });
+    this.slotbar = el('div', 'slotbar', ...this.slots);
+    for (const [id, text] of [['all', 'Все режимы'], ...MODES.map(m => [m.id, m.name])]) {
+      const b = el('button', '', text);
+      b.addEventListener('click', () => { settings.mode = id; this.address(); this.sync(); });
+      this.modes.set(id, b);
+    }
+    this.address();
     const name = el('input') as HTMLInputElement;
     name.type = 'text'; name.maxLength = 18; name.placeholder = 'Игрок'; name.value = settings.name;
     name.addEventListener('input', () => { settings.name = name.value; saveSettings(); });
@@ -46,12 +58,19 @@ export class Menu {
       try { await navigator.clipboard.writeText(location.href); invite.textContent = 'Ссылка скопирована'; } catch { invite.textContent = location.href; }
     });
     const keys = el('div', 'keys');
-    for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие'], ['Tab', 'счёт'], ['Y', 'чат'], ['B', 'сменить оружие'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
-    this.root.append(el('div', 'panel', el('h1', '', 'Хедшот'), el('div', 'slotbar', ...this.slots), el('div', 'weapons', ...this.cards),
-      el('p', 'hint', 'Выберите слот, затем оружие. Ближний бой — только в третьем слоте. В бою новый набор появится после возрождения, на базе — сразу.'),
+    for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие, голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B', 'меню и режимы'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
+    this.root.append(el('div', 'panel', el('h1', '', 'Хедшот'), el('div', 'modes', ...this.modes.values()), this.about,
       el('div', 'row', this.go, el('label', '', 'Имя', name), invite), this.err,
+      this.gear, this.slotbar, el('div', 'weapons', ...this.cards),
       el('div', 'row', range('Чувствительность', 'sens', 0.5, 10, 0.1), range('Обзор', 'fov', 75, 110, 1), range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)), keys));
     this.sync();
+  }
+
+  /** Keep the address in step with the mode, so a copied link leads friends to the same match. */
+  private address(): void {
+    const u = new URL(location.href);
+    if (settings.mode === 'all') u.searchParams.delete('mode'); else u.searchParams.set('mode', settings.mode);
+    history.replaceState(null, '', u);
   }
 
   /** A weapon already carried in another slot trades places with the current one. */
@@ -63,13 +82,20 @@ export class Menu {
   }
 
   private sync(): void {
-    const l = settings.loadout;
+    const l = settings.loadout, koth = settings.mode === 'koth';
+    for (const [id, b] of this.modes) { b.classList.toggle('on', id === settings.mode); b.setAttribute('aria-pressed', String(id === settings.mode)); }
+    this.about.textContent = MODES.find(m => m.id === settings.mode)?.info ?? 'Начинается со «Стандарта», после каждого матча игроки голосуют за следующий режим';
+    // Elsewhere the mode hands out the guns and only the melee weapon is yours to choose.
+    if (!koth) this.active = MELEE_SLOT;
+    this.slotbar.hidden = !koth;
+    this.gear.textContent = koth ? 'Набор оружия' : 'Оружие ближнего боя';
     this.slots.forEach((b, i) => {
       b.replaceChildren(el('i', '', String(i + 1)), el('b', '', WEAPONS[l[i]].name));
       b.classList.toggle('on', i === this.active);
       b.setAttribute('aria-pressed', String(i === this.active));
     });
     this.cards.forEach((c, id) => {
+      c.hidden = !koth && !fitsSlot(id, MELEE_SLOT);
       (c as HTMLButtonElement).disabled = !fitsSlot(id, this.active);
       c.classList.toggle('on', l[this.active] === id);
       c.dataset.slot = l.includes(id) ? String(l.indexOf(id) + 1) : '';
