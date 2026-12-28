@@ -46,7 +46,7 @@ export function local(o: { mode: string; map: number; players: number }, h: Hand
     local: true, open: () => live,
     send(m) {
       if (m.t === 'join') {
-        me = game.addPlayer(m.name || 'Игрок', cleanLoadout(m.loadout), -1)!;
+        me = game.addPlayer(m.name || 'Игрок', cleanLoadout(m.loadout), -1, false, m.skin)!;
         tell({ t: 'welcome', id: me.id, room: '', tick: game.tick });
         game.greeting().forEach(tell);
       } else if (m.t === 'ping') tell({ t: 'pong', c: m.c });

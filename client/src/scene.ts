@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { float, mix, uniform, mx_fractal_noise_float, positionLocal, smoothstep, time, vec3, color, uv } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { type GameMap, loadMap, POINT_H } from '../../shared/map.ts';
+import { kitGeo } from './kit.ts';
 import { figureMat, SURFACES, surfaceMat, TEAM_COLOR } from './materials.ts';
 import { ammoGeo, medkitGeo, Sculpt } from './models.ts';
 import { settings } from './settings.ts';
@@ -108,12 +109,13 @@ export function buildScene(scene: THREE.Scene): SceneView {
 function buildPlace(map: GameMap): { map: GameMap; root: THREE.Group; pickups: THREE.Mesh[] } {
   const root = new THREE.Group();
   const groups = new Map<string, { pos: number[]; nor: number[]; uv: number[]; col: number[] }>();
-  const fields: THREE.Mesh[] = [];
+  const fields: THREE.Mesh[] = [], kit = new Sculpt();
   let i = 0;
   for (const b of map.world.brushes) {
     i++;
     if (b.mat === 'clip') continue;
     if (b.mat.startsWith('field')) { fields.push(field(b.mat === 'fieldRed' ? 0 : 1, b.mins, b.maxs)); continue; }
+    if (dressed(kit, b)) continue;
     const s = SURFACES[b.mat];
     let g = groups.get(s.tex);
     if (!g) groups.set(s.tex, g = { pos: [], nor: [], uv: [], col: [] });
@@ -148,9 +150,11 @@ function buildPlace(map: GameMap): { map: GameMap; root: THREE.Group; pickups: T
   }
   for (const f of fields) root.add(f);
 
-  const props = new THREE.Mesh(decor(map), figureMat);
-  props.castShadow = props.receiveShadow = true;
-  root.add(props);
+  for (const g of [decor(map), kit.build()]) {
+    const props = new THREE.Mesh(g, figureMat);
+    props.castShadow = props.receiveShadow = true;
+    root.add(props);
+  }
 
   const pickups = map.pickups.map(k => {
     const big = k.frac >= 0.5, m = new THREE.Mesh(k.kind === 'health' ? medkitGeo(big) : ammoGeo(big), figureMat);
@@ -161,6 +165,20 @@ function buildPlace(map: GameMap): { map: GameMap; root: THREE.Group; pickups: T
   });
 
   return { map, root, pickups };
+}
+
+/** Draw a crate, barrel, container or sandbag wall as a kit model stretched to the exact size of its collision box. */
+function dressed(out: Sculpt, b: { mat: string; mins: { x: number; y: number; z: number }; maxs: { x: number; y: number; z: number } }): boolean {
+  const w = b.maxs.x - b.mins.x, h = b.maxs.y - b.mins.y, d = b.maxs.z - b.mins.z, thin = Math.min(w, d), long = Math.max(w, d);
+  const name = b.mat === 'crate' ? 'Crate' : b.mat === 'barrel' ? 'ExplodingBarrel' : b.mat.startsWith('container') ? 'Container_Long' : b.mat === 'concrete' && thin < 30 && long > 100 && h < 60 ? 'SackTrench' : '';
+  if (!name) return false;
+  const g = kitGeo(name, SURFACES[b.mat].color);
+  // The long side of the kit's containers and sandbags runs along X.
+  if (d > w && long > thin * 1.2) g.setAttribute('position', g.attributes.position.clone()).setAttribute('normal', g.attributes.normal.clone()).rotateY(Math.PI / 2);
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!, s = new THREE.Vector3(w / (max.x - min.x), h / (max.y - min.y), d / (max.z - min.z));
+  out.put(g, new THREE.Matrix4().compose(new THREE.Vector3(b.mins.x, b.mins.y, b.mins.z).sub(min.clone().multiply(s)), new THREE.Quaternion(), s));
+  return true;
 }
 
 function field(team: number, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): THREE.Mesh {
@@ -222,6 +240,11 @@ function decor(map: GameMap): THREE.BufferGeometry {
     const c = map.theme.pines[Math.floor(r() * 3)];
     for (let i = 0; i < 4; i++) s.add(new THREE.ConeGeometry((74 - i * 15) * k, 90 * k, 9), new THREE.Color(c).multiplyScalar(0.85 + i * 0.1).getHex(), [x + (r() - 0.5) * 6, y + (80 + i * 50) * k, z], [0, r() * 6, 0]);
   };
+  const leafy = map.id === 'temple' || map.id === 'port', trees = [kitGeo('Tree_2'), kitGeo('Tree_4')];
+  const tree = (x: number, y: number, z: number, k: number) => {
+    if (!leafy) { pine(x, y, z, k); return; }
+    s.put(trees[r() < 0.5 ? 0 : 1], new THREE.Matrix4().makeRotationY(r() * 6).scale(new THREE.Vector3().setScalar(46 * k)).setPosition(x, y, z));
+  };
   const boulder = (x: number, y: number, z: number, k: number, c = map.theme.rock) => {
     const g = new THREE.IcosahedronGeometry(k, 1);
     const p = g.attributes.position;
@@ -232,14 +255,17 @@ function decor(map: GameMap): THREE.BufferGeometry {
   const { x: X, z: Z } = map.bounds, top = map.rim, rock = map.theme.rock;
   for (const d of [-1, 1]) {
     for (let z = -Z; z <= Z; z += 190) {
-      if (r() < 0.75) pine(d * (X + 60 + r() * 260), top - 40, z + r() * 120, 0.8 + r() * 0.7);
+      if (r() < 0.75) tree(d * (X + 60 + r() * 260), top - 40, z + r() * 120, 0.8 + r() * 0.7);
       boulder(d * (X + 30 + r() * 40), top - 10, z + r() * 100, 45 + r() * 55);
     }
     for (let x = -X; x <= X; x += 200) {
-      if (r() < 0.7) pine(x + r() * 100, top - 40, d * (Z + 70 + r() * 200), 0.8 + r() * 0.7);
+      if (r() < 0.7) tree(x + r() * 100, top - 40, d * (Z + 70 + r() * 200), 0.8 + r() * 0.7);
       boulder(x + r() * 100, top - 10, d * (Z + 40), 50 + r() * 50);
     }
     s.box(rock, [d * (X + 450), top - 240, 0], [700, 420, Z * 2 + 1400], [0, 0, 0], 0.1).box(rock, [0, top - 240, d * (Z + 450)], [X * 2 + 900, 420, 700], [0, 0, 0], 0.1);
+  }
+  if (map.id === 'port') for (const [x, z, a] of [[X + 90, -400, 1.6], [-X - 90, 400, -1.6], [-500, Z + 110, 0], [500, -Z - 110, 3.1]]) {
+    s.put(kitGeo('WaterTank_Platform'), new THREE.Matrix4().makeRotationY(a).scale(new THREE.Vector3().setScalar(75)).setPosition(x, top - 5, z));
   }
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * 6.283 + r() * 0.2, q = 6800 + r() * 2200, w = 700 + r() * 900, ht = 900 + r() * 1100;

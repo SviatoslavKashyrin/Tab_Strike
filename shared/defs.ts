@@ -119,6 +119,11 @@ export function cleanLoadout(x: unknown): Loadout {
   return out;
 }
 
+/** Characters to choose from. Only the look differs: the hitboxes are the same. */
+export const SKIN_NAMES = ['Солдат', 'Штурмовик', 'Химзащита'] as const;
+/** Accepts untrusted input. */
+export const cleanSkin = (x: unknown): number => (Number.isInteger(x) && (x as number) >= 0 && (x as number) < SKIN_NAMES.length ? (x as number) : 0);
+
 export const TEAM_NAMES = ['КРАСНЫЕ', 'СИНИЕ'] as const;
 
 export const CAP_TIME = 9;

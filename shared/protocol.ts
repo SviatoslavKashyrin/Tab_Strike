@@ -137,7 +137,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot {
 
 // ---- JSON events ----
 
-export interface RosterEntry { id: number; name: string; team: number; loadout: Loadout; bot: boolean; k: number; d: number; caps: number; lvl: number; alive: boolean; ping: number }
+export interface RosterEntry { id: number; name: string; team: number; loadout: Loadout; bot: boolean; k: number; d: number; caps: number; lvl: number; alive: boolean; ping: number; skin: number }
 export interface KothState {
   /** Point owner, -1 when neutral. */
   owner: number;
@@ -194,7 +194,7 @@ export type GameEvent =
   | { t: 'pong'; c: number };
 
 export type ClientMsg =
-  | { t: 'join'; name: string; loadout: Loadout; team: number }
+  | { t: 'join'; name: string; loadout: Loadout; team: number; skin: number }
   | { t: 'loadout'; loadout: Loadout }
   /** 0-2 pick a mode, 3-5 a map. */
   | { t: 'vote'; i: number }

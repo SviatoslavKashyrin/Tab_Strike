@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type WebSocket, WebSocketServer } from 'ws';
-import { cleanLoadout, TICK } from '../shared/defs.ts';
+import { cleanLoadout, cleanSkin, TICK } from '../shared/defs.ts';
 import { type ClientMsg, decodeCmds, encodeSnapshot, type GameEvent } from '../shared/protocol.ts';
 import { Game, type Player, preload } from './game.ts';
 
@@ -40,7 +40,7 @@ const cleanText = (s: unknown, max: number) => (typeof s === 'string' ? s.replac
 
 // ---- http ----
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.glb': 'model/gltf-binary' };
 const http = createServer();
 if (PROD) {
   const dist = join(ROOT, 'dist');
@@ -104,7 +104,7 @@ function connect(ws: WebSocket, roomName: string): void {
         if (rooms.size >= MAX_ROOMS) { ws.close(4001, 'Сервер заполнен'); return; }
         rooms.set(roomName, room = new Room(roomName));
       }
-      me = room.game.addPlayer(cleanText(m.name, 18) || 'Игрок', cleanLoadout(m.loadout), Number(m.team));
+      me = room.game.addPlayer(cleanText(m.name, 18) || 'Игрок', cleanLoadout(m.loadout), Number(m.team), false, cleanSkin(m.skin));
       if (!me) { ws.close(4001, 'Комната заполнена'); return; }
       room.socks.set(me.id, ws);
       send({ t: 'welcome', id: me.id, room: roomName, tick: room.game.tick });

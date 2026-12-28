@@ -99,7 +99,7 @@ export class Hud {
       this.board.classList.remove('on');
       return;
     }
-    const demo = [0, 1].map(team => ({ id: team, name: 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', team, loadout: [0, 1, 2] as [number, number, number], bot: true, k: 0, d: 0, caps: 0, lvl: 0, alive: true, ping: 0 }));
+    const demo = [0, 1].map(team => ({ id: team, name: 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', team, loadout: [0, 1, 2] as [number, number, number], bot: true, k: 0, d: 0, caps: 0, lvl: 0, alive: true, ping: 0, skin: 0 }));
     for (const crit of [false, true]) {
       this.kill(demo[0], demo[1], 8, crit, crit);
       this.hit(1234567890, crit, crit, { x: 0, y: 120, z: 0 });

@@ -1,10 +1,11 @@
 import * as THREE from 'three/webgpu';
 import { rayBox, SOLID, type World } from '../../shared/collision.ts';
-import { DUCK_H, HERO, HULL_H, WEAPONS } from '../../shared/defs.ts';
+import { DUCK_H, HULL_H, WEAPONS } from '../../shared/defs.ts';
 import { angDelta, lerp, lerpV, type Vec3, v3 } from '../../shared/math.ts';
 import { FLAG, type NetPlayer } from '../../shared/protocol.ts';
 import { figureMat } from './materials.ts';
-import { barrelGeo, bodyParts, holdPoint, MINIGUN, MUZZLE, weaponGeo } from './models.ts';
+import { clips, newPuppet, skinGeo } from './kit.ts';
+import { barrelGeo, MINIGUN, MUZZLE, weaponGeo } from './models.ts';
 
 const mesh = (g: THREE.BufferGeometry) => {
   const m = new THREE.Mesh(g, figureMat);
@@ -17,74 +18,131 @@ const mesh = (g: THREE.BufferGeometry) => {
  * so creating new meshes for every spawn and death would leak.
  */
 const figures: Figure[] = [], spare: THREE.Mesh[] = [];
-export function takeFigure(team: number): Figure {
-  const i = figures.findIndex(f => f.team === team);
-  return i < 0 ? new Figure(team) : figures.splice(i, 1)[0];
+export function takeFigure(team: number, skin: number): Figure {
+  const f = figures.pop() ?? new Figure();
+  f.dress(team, skin);
+  return f;
 }
 export function releaseFigure(f: Figure): void {
   f.root.removeFromParent();
   figures.push(f);
 }
 
+/** Kit units to hammer units. The helmet ends at the top of the collision hull. */
+const SIZE = 42;
+/** The kit's heads are huge; smaller ones match the head hitbox. */
+const HEAD = 0.7;
+const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(1, 0, 0);
+const A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3(), E = new THREE.Vector3(), G = new THREE.Vector3(), P = new THREE.Vector3();
+const Q = new THREE.Quaternion(), R = new THREE.Quaternion(), W = new THREE.Quaternion();
+
+/** Apply a rotation given in world space to a bone. */
+function turn(b: THREE.Object3D, q: THREE.Quaternion): void {
+  b.parent!.getWorldQuaternion(W);
+  b.quaternion.premultiply(R.copy(W).invert().multiply(q).multiply(W));
+  b.updateWorldMatrix(false, true);
+}
+
+interface Arm { upper: THREE.Object3D; lower: THREE.Object3D; palm: THREE.Object3D }
+/** Two-bone reach: put the palm on the target with the elbow bent towards the pole. */
+function reach(arm: Arm, target: THREE.Vector3, pole: THREE.Vector3): void {
+  arm.upper.getWorldPosition(A);
+  arm.lower.getWorldPosition(E);
+  arm.palm.getWorldPosition(P);
+  const l1 = A.distanceTo(E), l2 = E.distanceTo(P), to = D.copy(target).sub(A), d = THREE.MathUtils.clamp(to.length(), Math.abs(l1 - l2) + 0.1, l1 + l2 - 0.1);
+  to.normalize();
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  const elbow = G.copy(pole).addScaledVector(to, -pole.dot(to)).normalize().multiplyScalar(out).addScaledVector(to, along).normalize();
+  turn(arm.upper, Q.setFromUnitVectors(E.sub(A).normalize(), elbow));
+  arm.lower.getWorldPosition(E);
+  arm.palm.getWorldPosition(P);
+  turn(arm.lower, Q.setFromUnitVectors(P.sub(E).normalize(), B.copy(target).sub(E).normalize()));
+}
+
 export class Figure {
   root = new THREE.Group();
-  private hips = new THREE.Group();
-  private torso = new THREE.Group();
-  private head: THREE.Mesh;
-  private arms = new THREE.Group();
+  private puppet: THREE.Group;
+  private body: THREE.SkinnedMesh;
+  private mixer: THREE.AnimationMixer;
+  private act: Record<'Idle' | 'Run_Shoot' | 'Jump_Idle' | 'Duck' | 'Death', THREE.AnimationAction>;
+  /** Holds the weapon in front of the chest, turned to where the player aims. */
+  private aim = new THREE.Group();
   weapon: THREE.Mesh;
   private barrels = mesh(barrelGeo());
-  private legs: { hip: THREE.Group; knee: THREE.Group }[] = [];
-  private phase = 0;
+  private bones: Record<'Abdomen' | 'Torso' | 'Neck' | 'Head', THREE.Object3D>;
+  private left: Arm;
+  private right: Arm;
+  /** Bones adjusted after the animation, with the pose the animation gave them. */
+  private posed: { b: THREE.Object3D; q: THREE.Quaternion }[];
   private bodyYaw = 0;
   private crouch = 0;
   private air = 0;
+  private run = 0;
   private kick = 0;
   private held = -1;
-  team: number;
-  private hipY: number;
-  private thighLen: number;
+  private dead = false;
+  team = 0;
+  skin = 0;
 
-  constructor(team: number) {
-    this.team = team;
-    const b = bodyParts(team);
-    this.hipY = b.hip;
-    this.thighLen = (b.hip - 3) / 2;
-    this.root.add(this.hips);
-    this.hips.add(this.torso);
-    this.torso.add(mesh(b.torso));
-    this.head = mesh(b.head);
-    this.head.position.y = HERO.eye - b.hip;
-    this.arms.position.y = b.shoulder - b.hip - 1;
-    this.arms.add(mesh(b.arms));
-    this.weapon = mesh(weaponGeo(0, team));
+  constructor() {
+    const p = newPuppet(), bone = (n: string) => p.root.getObjectByName(n)!;
+    this.puppet = p.root;
+    this.body = p.body;
+    p.root.scale.setScalar(SIZE);
+    p.root.rotation.y = Math.PI; // the kit looks along +Z
+    p.root.position.z = 5; // it leans forward: bring the head over the middle of the hitbox
+    this.weapon = mesh(weaponGeo(0, 0));
     this.weapon.add(this.barrels);
-    this.arms.add(this.weapon);
-    this.torso.add(this.head, this.arms);
-    for (const s of [1, -1]) {
-      const hip = new THREE.Group(), knee = new THREE.Group();
-      hip.position.set(b.legX * s, 0, 0);
-      knee.position.y = -this.thighLen;
-      hip.add(mesh(b.thigh), knee);
-      knee.add(mesh(b.shin));
-      this.hips.add(hip);
-      this.legs.push({ hip, knee });
-    }
+    this.aim.add(this.weapon);
+    this.root.add(p.root, this.aim);
+    this.bones = { Abdomen: bone('Abdomen'), Torso: bone('Torso'), Neck: bone('Neck'), Head: bone('Head') };
+    this.bones.Head.scale.setScalar(HEAD);
+    this.left = { upper: bone('UpperArmL'), lower: bone('LowerArmL'), palm: bone('Middle1L') };
+    this.right = { upper: bone('UpperArmR'), lower: bone('LowerArmR'), palm: bone('Middle1R') };
+    this.posed = [this.bones.Abdomen, this.bones.Torso, this.bones.Head, this.left.upper, this.left.lower, this.right.upper, this.right.lower].map(b => ({ b, q: b.quaternion.clone() }));
+    this.mixer = new THREE.AnimationMixer(p.root);
+    this.act = Object.fromEntries(clips.map(c => [c.name, this.mixer.clipAction(c)])) as typeof this.act;
+    this.act.Death.setLoop(THREE.LoopOnce, 1).clampWhenFinished = true;
+  }
+
+  dress(team: number, skin: number): void {
+    this.team = team;
+    this.skin = skin;
+    this.body.geometry = skinGeo(skin, team);
+    this.dead = false;
+    this.held = -1;
+    this.crouch = this.air = this.run = this.kick = 0;
+    this.weapon.visible = true;
+    this.mixer.stopAllAction();
+    for (const [k, a] of Object.entries(this.act)) if (k !== 'Death') a.reset().play().setEffectiveWeight(k === 'Idle' ? 1 : 0);
+    // The deepest moment of the crouch, held still.
+    this.act.Duck.time = 0.8;
+    this.act.Duck.timeScale = 0;
   }
 
   shoot(): void { this.kick = 1; }
 
+  /** Advance the animation. Undo last frame's adjustments first: the mixer skips bones whose animation stands still. */
+  private animate(dt: number): void {
+    for (const p of this.posed) p.b.quaternion.copy(p.q);
+    this.mixer.update(dt);
+    for (const p of this.posed) p.q.copy(p.b.quaternion);
+  }
+
   pose(p: NetPlayer, dt: number): void {
+    const melee = WEAPONS[p.weapon].kind === 'melee';
     if (p.weapon !== this.held) {
       this.held = p.weapon;
       this.barrels.visible = p.weapon === MINIGUN;
-      this.weapon.position.set(...holdPoint(p.weapon));
       this.weapon.geometry = weaponGeo(p.weapon, this.team);
+      // Toy hands are big, so the weapons are too.
+      this.weapon.scale.setScalar(p.weapon === MINIGUN || p.weapon === 3 ? 1 : 1.35);
     }
     const ground = (p.flags & FLAG.GROUND) !== 0, duck = (p.flags & FLAG.DUCK) !== 0;
     const speed = Math.hypot(p.vel.x, p.vel.z), k = 1 - Math.exp(-14 * dt);
     this.crouch = lerp(this.crouch, duck ? 1 : 0, k);
     this.air = lerp(this.air, ground ? 0 : 1, k);
+    this.run = lerp(this.run, Math.min(1, speed / 170), k);
     this.kick *= Math.exp(-14 * dt);
 
     // Legs face the direction of travel while the torso keeps aiming.
@@ -94,27 +152,54 @@ export class Figure {
       if (Math.abs(d) > 1.75) { rev = -1; want = p.yaw + angDelta(0, d + Math.PI); } else want = p.yaw + d;
     }
     this.bodyYaw += angDelta(this.bodyYaw, want) * Math.min(1, dt * 11);
-    const twist = angDelta(this.bodyYaw, p.yaw);
     this.root.position.set(p.pos.x, p.pos.y, p.pos.z);
     this.root.rotation.y = this.bodyYaw;
 
-    this.phase += (speed / (24 + this.hipY * 0.95)) * dt * rev * (duck ? 1.7 : 1) * 2.1;
-    const amp = Math.min(1, speed / 170) * (1 - this.air), s = Math.sin(this.phase);
-    const drop = this.crouch * (HULL_H - DUCK_H) * (1 - this.air * 0.2);
-    this.hips.position.y = this.hipY - drop + Math.abs(Math.cos(this.phase)) * 2.4 * amp;
-    const bend = Math.acos(Math.max(0.1, 1 - drop / (this.thighLen * 2)));
-    this.legs.forEach((l, i) => {
-      const f = i ? -s : s, c = Math.cos(this.phase) * (i ? -1 : 1);
-      l.hip.rotation.x = f * 0.85 * amp + bend + this.air * (i ? 0.75 : 0.25);
-      l.knee.rotation.x = -(Math.max(0, c * rev) * 1.25 + 0.18) * amp - bend * 2 - this.air * (i ? 1.15 : 0.6);
-    });
-    this.torso.rotation.set(-0.12 * amp * rev - this.crouch * 0.18 + p.pitch * 0.25, twist, s * 0.05 * amp);
-    this.head.rotation.x = p.pitch * 0.55 + this.crouch * 0.15;
-    const melee = WEAPONS[p.weapon].kind === 'melee';
-    this.arms.rotation.set(p.pitch * 0.75 + this.kick * (melee ? -1.1 : 0.16), Math.sin(this.phase) * 0.05 * amp, 0);
-    this.arms.position.z = melee ? 0 : this.kick * 2.4;
+    // Crouch-walking keeps some of the stride so the feet still move.
+    const air = this.air * (1 - this.crouch), low = this.crouch * (1 - this.run * 0.35), run = this.run * (1 - air) * (1 - low);
+    this.act.Jump_Idle.setEffectiveWeight(air);
+    this.act.Duck.setEffectiveWeight(low * (1 - air));
+    this.act.Run_Shoot.setEffectiveWeight(run);
+    this.act.Idle.setEffectiveWeight(Math.max(0, 1 - air - low * (1 - air) - run));
+    this.act.Run_Shoot.setEffectiveTimeScale(rev * Math.max(0.5, speed / 270));
+    this.puppet.position.y = -0.5 * SIZE * air; // the jump clip lifts the body itself
+    this.animate(dt);
+    this.root.updateWorldMatrix(true, true);
+
+    // Upper body: turn to the aim, lean with the pitch.
+    const twist = angDelta(this.bodyYaw, p.yaw), side = P.copy(RIGHT).applyAxisAngle(UP, p.yaw).clone();
+    turn(this.bones.Abdomen, Q.setFromAxisAngle(UP, twist * 0.5));
+    turn(this.bones.Torso, Q.setFromAxisAngle(UP, twist * 0.5));
+    turn(this.bones.Torso, Q.setFromAxisAngle(side, p.pitch * 0.3 + this.crouch * 0.35));
+    turn(this.bones.Head, Q.setFromAxisAngle(side, p.pitch * 0.4 + this.crouch * 0.3));
+
+    // The weapon hangs at the right shoulder; both hands reach for it.
+    this.right.upper.getWorldPosition(A);
+    this.left.upper.getWorldPosition(B);
+    this.aim.position.copy(this.root.worldToLocal(A.add(B).multiplyScalar(0.5)));
+    this.aim.rotation.set(p.pitch + this.kick * (melee ? -1.1 : 0.14), twist, 0, 'YXZ');
+    const heavy = p.weapon === MINIGUN, launcher = p.weapon === 3;
+    this.weapon.position.set(melee ? 8 : 5, heavy ? -10 : launcher ? -4 : -4.5, (melee ? -15 : heavy ? -10 : -13) + (melee ? 0 : this.kick * 2.4));
     if (p.flags & FLAG.SPIN) this.barrels.rotation.z += dt * 26;
+    this.aim.updateWorldMatrix(false, true);
+    const pole = new THREE.Vector3(1, -1.2, 0.4).applyAxisAngle(UP, p.yaw);
+    reach(this.right, this.weapon.localToWorld(new THREE.Vector3(0, heavy ? 6 : -3, 1.5)), pole);
+    if (!melee) {
+      const twin = p.weapon === 14, len = MUZZLE[p.weapon];
+      const at = twin ? new THREE.Vector3(-9, -3, 1.5) : len < 19 ? new THREE.Vector3(-1.5, -4, 0) : new THREE.Vector3(-1, heavy ? 2 : -2.5, -Math.min(10, len * 0.45));
+      reach(this.left, this.weapon.localToWorld(at), pole.set(-1, -1.2, 0.4).applyAxisAngle(UP, p.yaw));
+    }
   }
+
+  /** Fall over; the weapon is dropped separately. */
+  die(): void {
+    this.dead = true;
+    this.puppet.position.y = 0;
+    this.weapon.visible = false;
+    for (const [k, a] of Object.entries(this.act)) if (k !== 'Death') a.stop();
+    this.act.Death.reset().setEffectiveWeight(1).play();
+  }
+  fall(dt: number): void { if (this.dead) this.animate(dt); }
 
   muzzle(): Vec3 {
     const v = new THREE.Vector3(0, 2, -MUZZLE[Math.max(0, this.held)]);
@@ -123,27 +208,27 @@ export class Figure {
     return v3(v.x, v.y, v.z);
   }
 
-  /** Detach every part so the toy figure falls to pieces. */
-  shatter(): THREE.Mesh[] {
+  /** A loose copy of the weapon in the hands. */
+  drop(): THREE.Mesh {
     this.root.updateWorldMatrix(true, true);
-    const out: THREE.Mesh[] = [];
-    this.root.traverse(o => { if (o instanceof THREE.Mesh && o.visible) out.push(o); });
-    return out.map(o => {
-      const m = spare.pop() ?? mesh(o.geometry);
-      m.geometry = o.geometry;
-      o.matrixWorld.decompose(m.position, m.quaternion, m.scale);
-      return m;
-    });
+    const m = spare.pop() ?? mesh(this.weapon.geometry);
+    m.geometry = this.weapon.geometry;
+    this.weapon.matrixWorld.decompose(m.position, m.quaternion, m.scale);
+    return m;
   }
 }
 
 interface Actor { fig: Figure; buf: { tick: number; p: NetPlayer }[]; now: NetPlayer | null }
+interface Corpse { fig: Figure; v: THREE.Vector3; life: number }
 interface Debris { m: THREE.Mesh; v: THREE.Vector3; w: THREE.Vector3; life: number }
 
 /** Remote players: buffered snapshots replayed slightly in the past, which hides jitter. */
 export class Actors {
   private map = new Map<number, Actor>();
   private debris: Debris[] = [];
+  private corpses: Corpse[] = [];
+  /** Which character a player chose; filled from the roster. */
+  skins = new Map<number, number>();
   private scene: THREE.Scene;
   /** Solid ground for debris; changes with the map. */
   world!: World;
@@ -151,11 +236,11 @@ export class Actors {
 
   push(tick: number, players: NetPlayer[]): void {
     for (const p of players) {
-      const team = p.flags & FLAG.TEAM ? 1 : 0;
+      const team = p.flags & FLAG.TEAM ? 1 : 0, skin = this.skins.get(p.id) ?? 0;
       let a = this.map.get(p.id);
-      if (a && a.fig.team !== team) { this.remove(p.id); a = undefined; }
+      if (a && (a.fig.team !== team || a.fig.skin !== skin)) { this.remove(p.id); a = undefined; }
       if (!a) {
-        a = { fig: takeFigure(team), buf: [], now: null };
+        a = { fig: takeFigure(team, skin), buf: [], now: null };
         a.fig.root.visible = false;
         this.scene.add(a.fig.root);
         this.map.set(p.id, a);
@@ -192,6 +277,18 @@ export class Actors {
       // A freshly spawned player blinks while protected.
       a.fig.root.visible = a.now !== null && !(a.now.flags & FLAG.SHIELD && performance.now() % 200 < 80);
     }
+    this.corpses = this.corpses.filter(c => {
+      c.life -= dt;
+      const p = c.fig.root.position;
+      if (c.life <= 0) { releaseFigure(c.fig); return false; }
+      c.fig.fall(dt);
+      if (c.life < 0.7) { p.y -= 45 * dt; return true; } // sink into the ground at the end
+      c.v.y -= 800 * dt;
+      const t = this.world.trace(v3(p.x, p.y + 7, p.z), v3(p.x + c.v.x * dt, p.y + 7 + c.v.y * dt, p.z + c.v.z * dt), 5, 6, SOLID);
+      if (!t.startSolid) p.set(t.end.x, t.end.y - 7, t.end.z);
+      if (t.frac < 1) { const n = t.normal; c.v.addScaledVector(G.set(n.x, n.y, n.z), -c.v.dot(G)).multiplyScalar(Math.exp(-7 * dt)); }
+      return true;
+    });
     this.debris = this.debris.filter(d => {
       d.life -= dt;
       if (d.life <= 0) { this.scene.remove(d.m); spare.push(d.m); return false; }
@@ -210,15 +307,29 @@ export class Actors {
     });
   }
 
-  clear(): void { for (const d of this.debris) d.life = 0; }
+  clear(): void { for (const d of [...this.debris, ...this.corpses]) d.life = 0; }
 
-  shatter(fig: Figure, push: Vec3): void {
-    const r = () => Math.random() - 0.5;
-    for (const m of fig.shatter()) {
-      m.receiveShadow = false;
-      this.scene.add(m);
-      this.debris.push({ m, life: 4 + Math.random(), v: new THREE.Vector3(push.x * 0.7 + r() * 260, Math.max(120, push.y * 0.8) + Math.random() * 220, push.z * 0.7 + r() * 260), w: new THREE.Vector3(r() * 16, r() * 16, r() * 16) });
-    }
+  /** Take over a posed figure: it falls where the push sends it, and its weapon flies off. */
+  private topple(fig: Figure, push: Vec3): void {
+    const r = () => Math.random() - 0.5, m = fig.drop();
+    this.scene.add(m, fig.root);
+    this.debris.push({ m, life: 4, v: new THREE.Vector3(push.x * 0.6 + r() * 160, 180 + Math.random() * 120, push.z * 0.6 + r() * 160), w: new THREE.Vector3(r() * 12, r() * 12, r() * 12) });
+    fig.root.visible = true;
+    fig.die();
+    this.corpses.push({ fig, life: 4, v: new THREE.Vector3(push.x * 0.8, Math.max(60, Math.min(500, push.y)), push.z * 0.8) });
+  }
+  /** A remote player dies; the next snapshot dresses a new figure. */
+  kill(id: number, push: Vec3): void {
+    const a = this.map.get(id);
+    if (!a?.now) return;
+    this.topple(a.fig, push);
+    this.map.delete(id);
+  }
+  /** The local player has no figure until now. */
+  killSelf(p: NetPlayer, team: number, skin: number, push: Vec3): void {
+    const f = takeFigure(team, skin);
+    f.pose(p, 1);
+    this.topple(f, push);
   }
 
   /** Nearest visible player crossed by the segment. Cosmetic only: the server decides real hits. */

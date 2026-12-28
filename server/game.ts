@@ -1,6 +1,6 @@
 import { rayBox, shotMask } from '../shared/collision.ts';
 import { pelletDirs, rampDamage, rocketLaunch, SHOT_RANGE } from '../shared/combat.ts';
-import { BOT_FILL, CAP_TIME, cleanLoadout, FAST_RESPAWN, HULL_H, HULL_W, INTERMISSION, KOTH_TIME, type Loadout, MAX_PLAYERS, RESPAWN, SNAP_EVERY, TICK, UNLOCK_TIME, WEAPONS, type WeaponDef } from '../shared/defs.ts';
+import { BOT_FILL, CAP_TIME, cleanLoadout, FAST_RESPAWN, HULL_H, HULL_W, INTERMISSION, KOTH_TIME, type Loadout, MAX_PLAYERS, RESPAWN, SNAP_EVERY, TICK, UNLOCK_TIME, WEAPONS, type WeaponDef, SKIN_NAMES } from '../shared/defs.ts';
 import { type GameMap, inBox, KOTH_MAP, loadMap, MAPS } from '../shared/map.ts';
 import { add, clamp, clone, dist, lerpV, mad, norm, sub, type Vec3, v3, viewDir } from '../shared/math.ts';
 import { buildLadder, GUN, hasSides, kit, maxHealth, type ModeDef, modeIndex, MODES, spawnYaw } from '../shared/modes.ts';
@@ -21,6 +21,7 @@ export interface Player {
   name: string;
   team: number;
   loadout: Loadout;
+  skin: number;
   bot: Bot | null;
   alive: boolean;
   health: number;
@@ -107,7 +108,7 @@ export class Game {
 
   // ---- players ----
 
-  addPlayer(name: string, loadout: Loadout, team: number, isBot = false): Player | null {
+  addPlayer(name: string, loadout: Loadout, team: number, isBot = false, skin = 0): Player | null {
     if (!isBot && this.humans() >= MAX_PLAYERS) return null;
     const count = [0, 0];
     for (const p of this.players.values()) if (!p.bot || isBot) count[p.team]++;
@@ -119,7 +120,7 @@ export class Game {
     let id = 1;
     while (this.players.has(id)) id++;
     const p: Player = {
-      id, name, team, loadout, bot: isBot ? new Bot(id) : null, alive: false, health: 0,
+      id, name, team, loadout, skin: isBot ? id % SKIN_NAMES.length : skin, bot: isBot ? new Bot(id) : null, alive: false, health: 0,
       state: newState(loadout, team, v3()), yaw: 0, pitch: 0, queue: [], tokens: 5, ack: 0, history: [],
       respawnAt: 0, k: 0, d: 0, caps: 0, lvl: 0, gun: 0, shieldUntil: 0, hurtAt: 0, dealt: new Map(), vote: -1, mapVote: -1, lag: Infinity, ping: 0, resupplyAt: 0,
     };
@@ -711,7 +712,7 @@ export class Game {
     this.rosterDirty = false;
     this.onEvent(null, {
       t: 'roster',
-      players: [...this.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, loadout: p.state.loadout, bot: !!p.bot, k: p.k, d: p.d, caps: p.caps, lvl: p.lvl, alive: p.alive, ping: p.ping })),
+      players: [...this.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, loadout: p.state.loadout, bot: !!p.bot, k: p.k, d: p.d, caps: p.caps, lvl: p.lvl, alive: p.alive, ping: p.ping, skin: p.skin })),
     });
   }
 

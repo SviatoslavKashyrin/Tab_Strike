@@ -1,4 +1,4 @@
-import { fitsSlot, LOADOUT_WEAPONS, WEAPONS } from '../../shared/defs.ts';
+import { fitsSlot, LOADOUT_WEAPONS, SKIN_NAMES, WEAPONS } from '../../shared/defs.ts';
 import { KOTH_MAP, MAPS } from '../../shared/map.ts';
 import { MODES } from '../../shared/modes.ts';
 import { el } from './hud.ts';
@@ -70,9 +70,13 @@ export class Menu {
     q.append(new Option('Высокая', 'high'), new Option('Быстрая', 'low'));
     q.value = settings.quality;
     q.addEventListener('change', () => { settings.quality = q.value as 'high' | 'low'; this.sync(); });
+    const look = el('select') as HTMLSelectElement;
+    look.append(...SKIN_NAMES.map((n, i) => new Option(n, String(i))));
+    look.value = String(settings.skin);
+    look.addEventListener('change', () => { settings.skin = Number(look.value); this.sync(); });
     const keys = el('div', 'keys');
     for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие'], ['1–6', 'голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B, Esc', 'меню'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
-    const options = el('div', 'panel', title('Настройки'), el('div', 'options', this.range('Чувствительность мыши', 'sens', 0.5, 10, 0.1), this.range('Угол обзора', 'fov', 75, 110, 1), this.range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)),
+    const options = el('div', 'panel', title('Настройки'), el('div', 'options', this.range('Чувствительность мыши', 'sens', 0.5, 10, 0.1), this.range('Угол обзора', 'fov', 75, 110, 1), this.range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q), el('label', '', 'Персонаж (со следующего входа в игру)', look)),
       el('h3', '', 'Управление'), keys, el('div', 'row', button('big', 'Назад', () => this.open(this.from))));
 
     // --- pause, with the weapon set for the one mode that uses it

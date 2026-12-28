@@ -14,6 +14,7 @@ import { Hud } from './hud.ts';
 import { Input } from './input.ts';
 import { figureMat, TEAM_COLOR } from './materials.ts';
 import { type Handlers, type Link, local, online } from './link.ts';
+import { loadKit } from './kit.ts';
 import { Menu } from './menu.ts';
 import { barrelGeo, MINIGUN, MUZZLE, viewArms, weaponGeo } from './models.ts';
 import { createView } from './renderer.ts';
@@ -29,6 +30,10 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const hud = new Hud(), menu = new Menu(), input = new Input(canvas);
 menu.show(true);
 
+await loadKit().catch(e => {
+  menu.error('Не удалось загрузить модели. Обновите страницу.');
+  throw e;
+});
 const stage = buildScene(scene), actors = new Actors(scene), fx = new Fx(scene);
 let mapIndex = -1;
 function useMap(i: number): void {
@@ -49,7 +54,7 @@ const view = await createView(canvas, scene, camera).catch(e => {
 // ---- first-person weapon ----
 // Small enough to stay inside the player's own collision hull, so it can never poke through a wall.
 const VM = 0.4;
-const gun = new THREE.Group(), gunMesh = new THREE.Mesh(weaponGeo(0, 0), figureMat), armMesh = new THREE.Mesh(viewArms(0, false), figureMat);
+const gun = new THREE.Group(), gunMesh = new THREE.Mesh(weaponGeo(0, 0), figureMat), armMesh = new THREE.Mesh(viewArms(0, false, 0), figureMat);
 const barrelMesh = new THREE.Mesh(barrelGeo(), figureMat);
 gun.add(gunMesh, armMesh, barrelMesh);
 gun.scale.setScalar(VM);
@@ -141,7 +146,7 @@ function connect(where: 'online' | 'local'): void {
   menu.busy('Подключение…');
   menu.error('');
   const h: Handlers = {
-    open: () => send({ t: 'join', name: settings.name, loadout: settings.loadout, team: -1 }),
+    open: () => send({ t: 'join', name: settings.name, loadout: settings.loadout, team: -1, skin: settings.skin }),
     event: onEvent,
     snapshot: onSnapshot,
     close: reason => { reset(); menu.error(reason || 'Связь с сервером потеряна. Нажмите «Играть», чтобы вернуться.'); },
@@ -227,6 +232,7 @@ function onEvent(e: GameEvent): void {
       // In a free-for-all everyone else wears the enemy colour.
       roster = e.players.map(r => (rules().ffa && r.id !== me ? { ...r, team: 1 } : r));
       team = who(me)?.team ?? team;
+      for (const r of roster) actors.skins.set(r.id, r.skin);
       hud.team(team);
       actors.keep(new Set(roster.map(r => r.id)));
       if (match) hud.match(match, roster, me);
@@ -287,16 +293,13 @@ function onEvent(e: GameEvent): void {
     }
     case 'kill': {
       hud.kill(who(e.by), who(e.id), e.w, e.crit, e.by === me || e.id === me);
-      const a = actors.get(e.id);
       if (e.id === me) {
         killer = e.by;
         deathCam = v3(e.p.x, e.p.y + 70, e.p.z);
-        const body = takeFigure(team), weapon = self ? weaponOf(self).id : settings.loadout[0];
-        body.pose({ id: me, flags: FLAG.GROUND, weapon, health: 0, pos: e.p, vel: v3(), yaw: input.yaw, pitch: 0 }, 1);
-        actors.shatter(body, e.push);
-        releaseFigure(body);
+        const weapon = self ? weaponOf(self).id : settings.loadout[0];
+        actors.killSelf({ id: me, flags: FLAG.GROUND, weapon, health: 0, pos: e.p, vel: v3(), yaw: input.yaw, pitch: 0 }, team, who(me)?.skin ?? 0, e.push);
         self = null;
-      } else if (a?.now) { actors.shatter(a.fig, e.push); actors.reset(e.id); a.fig.root.visible = false; }
+      } else actors.kill(e.id, e.push);
       fx.confetti(v3(e.p.x, e.p.y + 40, e.p.z), TEAM_COLOR[teamOf(e.id)]);
       break;
     }
@@ -386,12 +389,12 @@ function placeCamera(dt: number, t: number): void {
 function placeGun(dt: number): void {
   gun.visible = !!self && !self.zoom;
   if (!self) return;
-  const w = weaponOf(self), key = `${w.id}.${team}`, melee = w.kind === 'melee';
+  const w = weaponOf(self), skin = who(me)?.skin ?? 0, key = `${w.id}.${team}.${skin}`, melee = w.kind === 'melee';
   if (key !== gunKey) {
     gunKey = key;
     draw = 1;
     gunMesh.geometry = weaponGeo(w.id, team);
-    armMesh.geometry = viewArms(team, melee);
+    armMesh.geometry = viewArms(team, melee, skin);
   }
   kick *= Math.exp(-13 * dt);
   swing = Math.max(0, swing - dt * 3.4);
@@ -507,15 +510,15 @@ hud.chat.addEventListener('blur', () => { typing = false; hud.chat.classList.rem
 /** Build every model and draw each once behind the loading screen, so nothing compiles or uploads mid-fight. */
 async function warmUp(): Promise<void> {
   const pause = () => new Promise(r => requestAnimationFrame(r)), cast = [];
-  for (const team of [0, 1]) {
-    const f = takeFigure(team);
-    f.root.position.set(0, -400, team * 60);
+  for (let i = 0; i < 18; i++) {
+    const team = i % 2, skin = i % 3, f = takeFigure(team, skin);
+    f.root.position.set(0, -400, i * 60);
     f.root.traverse(o => { o.frustumCulled = false; });
     scene.add(f.root);
     cast.push(f);
-    for (const w of WEAPONS) weaponGeo(w.id, team);
-    for (const melee of [false, true]) viewArms(team, melee);
-    await pause();
+    if (i < 2) for (const w of WEAPONS) weaponGeo(w.id, team);
+    for (const melee of [false, true]) viewArms(team, melee, skin);
+    if (i < 6) await pause();
   }
   gun.visible = true;
   hud.rehearse(true);
