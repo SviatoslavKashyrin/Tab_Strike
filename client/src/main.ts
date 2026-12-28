@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import './style.css';
 import { shotMask } from '../../shared/collision.ts';
 import { pelletDirs, rocketLaunch, SHOT_RANGE } from '../../shared/combat.ts';
-import { BTN, INTERP, TEAM_NAMES, TICK, WEAPONS, type WeaponDef } from '../../shared/defs.ts';
+import { BTN, INTERP, isActive, TEAM_NAMES, TICK, WEAPONS, type WeaponDef } from '../../shared/defs.ts';
 import { type GameMap, loadMap } from '../../shared/map.ts';
 import { angDelta, clone, dist, lerp, lerpV, mad, sub, type Vec3, v3, viewDir, yawTo } from '../../shared/math.ts';
 import { hasSides, maxHealth, type ModeDef, MODES, spawnYaw } from '../../shared/modes.ts';
@@ -539,7 +539,7 @@ async function warmUp(): Promise<void> {
     f.root.traverse(o => { o.frustumCulled = false; });
     scene.add(f.root);
     cast.push(f);
-    if (i < 2) for (const w of WEAPONS) weaponGeo(w.id, team);
+    if (i < 2) for (const w of WEAPONS) if (isActive(w.id)) weaponGeo(w.id, team);
     for (const melee of [false, true]) viewArms(team, melee, skin);
     if (i < 6) await pause();
   }

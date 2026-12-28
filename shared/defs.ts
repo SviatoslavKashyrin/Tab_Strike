@@ -96,26 +96,33 @@ export const WEAPONS: WeaponDef[] = [
   { id: 39, name: 'Мини-ПП', info: 'Самый быстрый и самый слабый', cat: 'auto', kind: 'hitscan', damage: 9, pellets: 1, spread: 0.05, interval: 0.052, clip: 32, reserve: 128, reload: 1.2, ramp: [1.2, 0.6], snd: 9 },
 ];
 
-/** The original set, which King of the Hill players choose from. */
-export const LOADOUT_WEAPONS = WEAPONS.slice(0, 11);
+/**
+ * Weapons currently in the game: those with a model from the kit. The rest stay defined but switched off.
+ * To bring one back add its id here; modes that need it return by themselves (see modes.ts).
+ */
+const ACTIVE = new Set([0, 1, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 18, 28, 38]);
+export const isActive = (id: number): boolean => ACTIVE.has(id);
+
+/** What King of the Hill players choose from: the original set. */
+export const LOADOUT_WEAPONS = WEAPONS.slice(0, 11).filter(w => isActive(w.id));
 
 /** Everyone plays the same character; only the weapons differ. */
 export const HERO = { speed: 300, eye: 68 } as const;
 
 /** Weapon ids for keys 1, 2 and 3. No duplicates; slots 1 and 2 take guns, slot 3 takes melee weapons. */
 export type Loadout = [number, number, number];
-export const DEFAULT_LOADOUT: Loadout = [3, 0, 2];
+export const DEFAULT_LOADOUT: Loadout = [3, 0, 5];
 
 export const MELEE_SLOT = 2;
 export const fitsSlot = (id: number, slot: number): boolean => (WEAPONS[id].kind === 'melee') === (slot === MELEE_SLOT);
 
 /** Accepts untrusted input (network, localStorage). */
 export function cleanLoadout(x: unknown): Loadout {
-  const ok = Array.isArray(x) && x.length === 3 && new Set(x).size === 3 && x.every(i => Number.isInteger(i) && i >= 0 && i < LOADOUT_WEAPONS.length);
+  const ok = Array.isArray(x) && x.length === 3 && new Set(x).size === 3 && x.every(i => Number.isInteger(i) && i >= 0 && i < 11);
   if (!ok) return [...DEFAULT_LOADOUT];
-  // Keep what fits its slot and fill the rest with the first free suitable weapon.
+  // Weapons that are switched off may still sit in old saved sets. Keep what fits its slot and fill the rest with the first free suitable weapon.
   const out: Loadout = [x[0], x[1], x[2]];
-  for (let i = 0; i < 3; i++) if (!fitsSlot(out[i], i)) out[i] = LOADOUT_WEAPONS.find(w => fitsSlot(w.id, i) && !out.includes(w.id))!.id;
+  for (let i = 0; i < 3; i++) if (!isActive(out[i]) || !fitsSlot(out[i], i)) out[i] = LOADOUT_WEAPONS.find(w => fitsSlot(w.id, i) && !out.includes(w.id))!.id;
   return out;
 }
 

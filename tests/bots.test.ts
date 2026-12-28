@@ -14,7 +14,7 @@ describe('bots', () => {
     const ms = (performance.now() - t0) / ticks;
     console.log('bots', { caps, kills: Object.fromEntries(kills), msPerTick: ms.toFixed(3), clocks: g.koth.clocks });
     expect(caps).toBeGreaterThan(0);
-    for (const w of [0, 3, 6, 8]) expect(kills.get(w) ?? 0, `weapon ${w}`).toBeGreaterThan(0);
+    for (const w of [0, 3, 8, 9]) expect(kills.get(w) ?? 0, `weapon ${w}`).toBeGreaterThan(0);
     expect(ms).toBeLessThan(5);
   }, 60000);
 });

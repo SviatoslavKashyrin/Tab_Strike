@@ -119,7 +119,8 @@ export class Menu {
     this.about.textContent = koth ? `${mode.info}. Только на карте «${MAPS[KOTH_MAP].name}»` : mode.info;
     this.maps.forEach((b, i) => { b.disabled = koth && i !== KOTH_MAP; mark(b, i === (koth ? KOTH_MAP : settings.map)); });
     this.slots.forEach((b, i) => { b.replaceChildren(el('i', '', String(i + 1)), el('b', '', WEAPONS[l[i]].name)); mark(b, i === this.active); });
-    this.cards.forEach((c, id) => {
+    this.cards.forEach((c, i) => {
+      const id = LOADOUT_WEAPONS[i].id;
       (c as HTMLButtonElement).disabled = !fitsSlot(id, this.active);
       mark(c, l[this.active] === id);
       c.dataset.slot = l.includes(id) ? String(l.indexOf(id) + 1) : '';

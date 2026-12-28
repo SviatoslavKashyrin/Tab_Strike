@@ -30,12 +30,14 @@ describe('protocol', () => {
 
 describe('loadout', () => {
   it('allows guns only in slots 1-2 and melee only in slot 3, whatever a modified client sends', () => {
-    expect(cleanLoadout([6, 3, 8])).toEqual([6, 3, 2]);
-    expect(cleanLoadout([2, 5, 6])).toEqual([0, 1, 2]);
-    expect(cleanLoadout([7, 0, 10])).toEqual([1, 0, 10]);
+    expect(cleanLoadout([9, 3, 8])).toEqual([9, 3, 5]);
+    expect(cleanLoadout([10, 5, 9])).toEqual([0, 1, 5]);
+    expect(cleanLoadout([5, 0, 10])).toEqual([1, 0, 10]);
   });
   it('accepts valid sets and rejects malformed ones', () => {
-    expect(cleanLoadout([6, 3, 10])).toEqual([6, 3, 10]);
+    expect(cleanLoadout([9, 3, 10])).toEqual([9, 3, 10]);
+    // Old saves may name weapons that are switched off: only those are replaced.
+    expect(cleanLoadout([6, 3, 2])).toEqual([0, 3, 5]);
     for (const bad of [null, 'x', [1, 2], [1, 1, 2], [0, 1, 99], [0, 1, -1], [0, 1, 1.5], [0, '1', 2]]) expect(cleanLoadout(bad)).toEqual(DEFAULT_LOADOUT);
   });
 });

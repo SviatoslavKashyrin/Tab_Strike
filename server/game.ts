@@ -3,7 +3,7 @@ import { pelletDirs, rampDamage, rocketLaunch, SHOT_RANGE } from '../shared/comb
 import { BOT_FILL, CAP_TIME, cleanLoadout, FAST_RESPAWN, HULL_H, HULL_W, INTERMISSION, KOTH_TIME, type Loadout, MAX_PLAYERS, RESPAWN, SNAP_EVERY, TICK, UNLOCK_TIME, WEAPONS, type WeaponDef, SKIN_NAMES } from '../shared/defs.ts';
 import { type GameMap, inBox, KOTH_MAP, loadMap, MAPS } from '../shared/map.ts';
 import { add, clamp, clone, dist, lerpV, mad, norm, sub, type Vec3, v3, viewDir } from '../shared/math.ts';
-import { buildLadder, GUN, hasSides, kit, maxHealth, type ModeDef, modeIndex, MODES, spawnYaw } from '../shared/modes.ts';
+import { buildLadder, CLOWN_WEAPON, JUGG_GUN, hasSides, kit, maxHealth, type ModeDef, modeIndex, MODES, spawnYaw } from '../shared/modes.ts';
 import { type Cmd, eyeH, eyePos, hullH, newState, type PlayerState, rearm, type Shot, stepPlayer } from '../shared/movement.ts';
 import { type ClientMsg, FLAG, type GameEvent, type KothState, type MatchState, type Snapshot } from '../shared/protocol.ts';
 import { Bot } from './bots.ts';
@@ -56,7 +56,7 @@ interface DamageInfo { w: WeaponDef; crit: boolean; push: Vec3 }
 
 const BOT_NAMES = ['Гвоздь', 'Кирпич', 'Борщ', 'Шуруп', 'Вареник', 'Пружина', 'Тостер', 'Кактус', 'Пельмень', 'Болт', 'Кефир', 'Чайник', 'Лапоть', 'Самовар', 'Фикус', 'Компот'];
 
-const BOT_LOADOUTS: Loadout[] = [[0, 1, 2], [3, 4, 5], [6, 4, 7], [8, 9, 10], [9, 3, 2]];
+const BOT_LOADOUTS: Loadout[] = [[0, 1, 5], [3, 4, 5], [9, 4, 10], [8, 9, 10], [9, 3, 5]];
 
 const navs: Nav[] = [];
 const navFor = (i: number): Nav => (navs[i] ??= new Nav(loadMap(i)));
@@ -464,8 +464,8 @@ export class Game {
     const m = this.mode;
     if (m.kind === 'koth') return p.loadout[0];
     if (m.kind === 'ladder') return m.rotate && p.lvl < m.goal - m.finals.length ? this.rotating : this.ladder[Math.min(p.lvl, m.goal - 1)];
-    if (p.team === 0 && m.kind === 'jugg') return GUN.MINIGUN;
-    if (p.team === 0 && m.kind === 'infect') return GUN.HAMMER;
+    if (p.team === 0 && m.kind === 'jugg') return JUGG_GUN;
+    if (p.team === 0 && m.kind === 'infect') return CLOWN_WEAPON;
     return this.pick(m.pool);
   }
 
