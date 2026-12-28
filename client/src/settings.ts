@@ -4,7 +4,7 @@ import { cleanLoadout, DEFAULT_LOADOUT, type Loadout } from '../../shared/defs.t
 export interface Settings { name: string; mode: string; loadout: Loadout; sens: number; fov: number; volume: number; quality: 'high' | 'low' }
 
 const defaults: Settings = { name: '', mode: 'all', loadout: DEFAULT_LOADOUT, sens: 3, fov: 90, volume: 0.6, quality: 'high' };
-const KEY = 'headshot.settings';
+const KEY = 'headshot.settings'; // the game's old name, kept so players do not lose their settings
 
 export const settings: Settings = (() => {
   try {

@@ -59,7 +59,7 @@ export class Menu {
     });
     const keys = el('div', 'keys');
     for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие, голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B', 'меню и режимы'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
-    this.root.append(el('div', 'panel', el('h1', '', 'Хедшот'), el('div', 'modes', ...this.modes.values()), this.about,
+    this.root.append(el('div', 'panel', el('h1', '', 'Tab Strike'), el('div', 'modes', ...this.modes.values()), this.about,
       el('div', 'row', this.go, el('label', '', 'Имя', name), invite), this.err,
       this.gear, this.slotbar, el('div', 'weapons', ...this.cards),
       el('div', 'row', range('Чувствительность', 'sens', 0.5, 10, 0.1), range('Обзор', 'fov', 75, 110, 1), range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)), keys));
