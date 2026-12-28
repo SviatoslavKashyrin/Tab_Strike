@@ -40,7 +40,7 @@ const cleanText = (s: unknown, max: number) => (typeof s === 'string' ? s.replac
 
 // ---- http ----
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.glb': 'model/gltf-binary' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.glb': 'model/gltf-binary', '.mp3': 'audio/mpeg' };
 const http = createServer();
 if (PROD) {
   const dist = join(ROOT, 'dist');

@@ -1,3 +1,4 @@
+import { Crosshair } from './crosshair.ts';
 import { TEAM_NAMES, WEAPONS } from '../../shared/defs.ts';
 import { MAPS } from '../../shared/map.ts';
 import { hasSides, type ModeDef, MODES } from '../../shared/modes.ts';
@@ -42,8 +43,9 @@ export class Hud {
   private feed = el('div', 'feed');
   private banner = el('div', 'banner');
   private hitmark = el('div', 'hitmark');
-  private xhair = el('div', 'xhair', el('i'), el('i'), el('i'), el('i'));
-  private gap = 5;
+  crosshair = new Crosshair();
+  private xhair = this.crosshair.root;
+  private gap = 0;
   private scope = el('div', 'scope', el('i', 'h'), el('i', 'v'), el('div', 'charge', el('i')));
   private hurt = el('div', 'hurt', ...Array.from({ length: 5 }, () => el('i')));
   private hurtNext = 0;
@@ -202,9 +204,9 @@ export class Hud {
 
   /** Open the crosshair to the cone the next shot falls into. */
   spread(angle: number, fov: number): void {
-    const want = Math.min(90, 4 + (Math.tan(angle) / Math.tan((fov * Math.PI) / 360)) * innerHeight * 0.5);
+    const want = Math.min(90, (Math.tan(angle) / Math.tan((fov * Math.PI) / 360)) * innerHeight * 0.5);
     this.gap += (want - this.gap) * 0.35;
-    this.xhair.style.setProperty('--gap', `${this.gap.toFixed(1)}px`);
+    this.crosshair.spread(this.gap);
   }
   aim(who: RosterEntry | null, hp = 0): void { set(this.target, who ? `${who.name}  ${hp}` : ''); }
   respawn(sec: number | null): void { set(this.dead, sec === null ? '' : sec > 0 ? `Возрождение через ${Math.ceil(sec)}` : 'Возрождение'); }

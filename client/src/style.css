@@ -55,9 +55,10 @@ b.t0 { color: #ee8573; } b.t1 { color: #8cc3ea; }
 .banner.on { opacity: 1; } .banner.good { color: #ffe3a0; } .banner.bad { color: #ffb4a3; }
 
 .xhair { left: 50%; top: 50%; width: 0; height: 0; display: none; }
-.xhair i { position: absolute; width: 8px; height: 2px; left: 0; top: -1px; background: #fff6de; box-shadow: 0 0 0 1px rgba(20, 14, 12, .65); transform-origin: 0 50%; }
-.xhair i:nth-child(1) { transform: translateX(var(--gap, 5px)); } .xhair i:nth-child(2) { transform: rotate(90deg) translateX(var(--gap, 5px)); }
-.xhair i:nth-child(3) { transform: rotate(180deg) translateX(var(--gap, 5px)); } .xhair i:nth-child(4) { transform: rotate(270deg) translateX(var(--gap, 5px)); }
+.xhair i, .xhair b { position: absolute; background: var(--c); box-shadow: 0 0 0 var(--line) rgba(20, 14, 12, .75); }
+.xhair i { width: var(--len); height: var(--w); left: 0; top: calc(var(--w) / -2); transform-origin: 0 50%; transform: rotate(var(--a, 0deg)) translateX(var(--gap)); }
+.xhair i:nth-child(2) { --a: 90deg; } .xhair i:nth-child(3) { --a: 180deg; } .xhair i:nth-child(4) { --a: 270deg; } .xhair.tee i:nth-child(4) { display: none; }
+.xhair b { display: none; width: var(--w); height: var(--w); left: calc(var(--w) / -2); top: calc(var(--w) / -2); } .xhair.dot b { display: block; }
 .alive .xhair { display: block; } .alive .xhair.off { display: none; }
 .hitmark { left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px; opacity: 0; will-change: opacity, transform;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cpath d='M3 3l9 9M31 3l-9 9M3 31l9-9M31 31l-9-9' stroke='%23fff' stroke-width='2.6'/%3E%3C/svg%3E"); }
@@ -142,3 +143,12 @@ button:hover { background: #6e5b4e; }
 .ballot div { display: grid; gap: 4px; align-content: start; background: var(--card); border-radius: 6px; padding: 14px 16px; border: 3px solid transparent; } .ballot .on { border-color: var(--hot); }
 .ballot div b { font: 20px/1.2 var(--display); } .ballot i { font-style: normal; color: var(--hot); margin-right: 10px; } .ballot .left { font: 24px/1.2 var(--display); } .ballot em { font-style: normal; color: var(--hot); font-weight: 700; }
 @media (max-width: 700px) { .modes { grid-template-columns: repeat(2, 1fr); } .weapons { grid-template-columns: repeat(2, 1fr); } }
+
+.crossbox { display: grid; grid-template-columns: minmax(180px, 240px) 1fr; gap: 20px 28px; align-items: start; }
+.sample { position: relative; height: 170px; border-radius: 6px; border: 2px solid var(--line); overflow: hidden; background: linear-gradient(120deg, #d9b27c 0 50%, #2f3e58 50%); }
+.sample .xhair { position: absolute; display: block; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .panel .swatches button { width: 34px; height: 34px; padding: 0; background: var(--c); border: 2px solid var(--line); } .panel .swatches button.on { outline: 3px solid var(--hot); outline-offset: 2px; }
+.swatches input[type=color] { width: 44px; height: 34px; padding: 0; border: 2px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+.panel .checks > button.on { background: var(--hot); color: #211a17; }
+.crossbox .checks { display: flex; flex-wrap: wrap; gap: 10px; grid-column: 1 / -1; }
+@media (max-width: 640px) { .crossbox { grid-template-columns: 1fr; } }

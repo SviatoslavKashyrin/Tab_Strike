@@ -30,7 +30,7 @@ npm run typecheck
 
 **Сеть.** Клиент отправляет только нажатия и углы обзора. Он сразу предсказывает своё движение, а получив ответ сервера, пересчитывает неподтверждённые команды. Чужие игроки показаны с задержкой 75 мс, а сервер при выстреле отматывает цели туда, где их видел стрелок. Канал: бинарные снимки 33 раза в секунду через WebSocket.
 
-**Графика.** Three.js, WebGPURenderer и шейдеры TSL: WebGPU, а если его нет, WebGL 2. Персонажи, часть оружия и предметы на картах взяты из набора [Toon Shooter Game Kit](https://quaternius.com/packs/toonshootergamekit.html) (автор Quaternius, лицензия CC0). Остальные модели, текстуры и звуки создаются кодом.
+**Графика.** Three.js, WebGPURenderer и шейдеры TSL: WebGPU, а если его нет, WebGL 2. Персонажи, часть оружия и предметы на картах взяты из набора [Toon Shooter Game Kit](https://quaternius.com/packs/toonshootergamekit.html) (автор Quaternius, лицензия CC0). Остальные модели и текстуры создаются кодом. Выстрелы и перезарядка — записи настоящего оружия (CC0), остальные звуки создаются кодом.
 
 ## Что где менять
 
@@ -38,6 +38,8 @@ npm run typecheck
 - Какое оружие есть в игре: список `ACTIVE` в `shared/defs.ts`. Ещё 24 вида описаны, но выключены
 - Персонаж (`HERO`), оружие, время раунда, число ботов: `shared/defs.ts`
 - Отдача и точность каждого оружия (рисунок очереди, разброс стоя, на бегу и в прыжке): `shared/recoil.ts`. Положение оружия и рук от первого лица: `client/src/viewmodel.ts`
+- Звуки выстрелов: какие записи у какого оружия — таблица `GUNS` в `client/src/sound.ts`. Записи нарезает `tools/pack-sounds.mjs` из [Free Firearm Sound Library](https://opengameart.org/content/the-free-firearm-sound-library) и [Gun reload sounds](https://opengameart.org/content/gun-reload-sounds), обе CC0
+- Прицел: `client/src/crosshair.ts`, значения по умолчанию в `client/src/settings.ts`
 - Карты: `shared/map.ts`, список `MAPS`. Половина карты зеркалится, путь для ботов строится сам
 - Цвета и материалы: `client/src/materials.ts`
 - Модели, созданные кодом, и какое оружие берётся из набора (таблица `KIT`): `client/src/models.ts`. Персонажи и анимация: `client/src/actors.ts`

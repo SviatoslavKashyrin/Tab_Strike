@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { WEAPONS } from '../../shared/defs.ts';
-import { handGeo as sculptHand, kitGeo } from './kit.ts';
+import { type Grip, handGeo, kitGeo } from './kit.ts';
 import { TEAM_COLOR } from './materials.ts';
 
 type V = [number, number, number];
@@ -149,21 +149,26 @@ for (const [id, k] of Object.entries(KIT)) if (WEAPONS[Number(id)].kind !== 'mel
 /** What the character stands on beside the start screen. */
 export const standGeo = () => memo('stand', () => new Sculpt().cyl(0x5a4a42, [0, -4, 0], 40, 8, 38).cyl(TEAM_COLOR[0], [0, -1.6, 0], 40.5, 2, 40.5).build());
 
-/** Where the hands hold a weapon, in its own space: palms, the left elbow and how far the left hand turns under the barrel. */
-export interface Hold { right: V; left?: V; elbow?: V; roll?: number; twin?: boolean }
-const handGeo = (skin: number, team: number, side: 'L' | 'R') => memo(`hand${skin}.${team}.${side}`, () => sculptHand(skin, team, side));
+/**
+ * One hand on a weapon, in the weapon's own space: the spot on its surface under the middle of the palm, which way the
+ * palm faces, where the thumb side points and where the elbow is.
+ */
+export interface Palm { at: V; face: V; thumb: V; elbow: V; grip: Grip }
+export interface Hold { right: Palm; left?: Palm }
+/** Size of a hand in weapon units, half the thickness of a palm and its middle ahead of the wrist (in hand sizes). */
+const HAND = 16, THICK = 0.1, MID = 0.12;
 /** First-person hands of the chosen character. */
 export const viewArms = (team: number, skin: number, weapon: number, h: Hold) => memo(`v${team}.${skin}.${weapon}`, () => {
-  const s = new Sculpt(), SIZE = 21;
-  const hold = (side: 'L' | 'R', palm: V, elbow: V, roll: number) => {
-    const back = new THREE.Vector3(...elbow).sub(new THREE.Vector3(...palm)).normalize(), x = new THREE.Vector3(0, 1, 0).cross(back).normalize();
-    const m = new THREE.Matrix4().makeBasis(x, back.clone().cross(x), back).multiply(new THREE.Matrix4().makeRotationZ(roll));
-    s.put(handGeo(skin, team, side), m.scale(new THREE.Vector3().setScalar(SIZE)).setPosition(...palm));
-  };
-  const [x, y, z] = h.right;
-  hold('R', h.right, [x + 5, y - 9, z + 18], 0);
-  if (h.twin) hold('L', [-9 - x, y, z], [-14 - x, y - 9, z + 18], 0);
-  else if (h.left) hold('L', h.left, h.elbow!, -h.roll!);
+  const s = new Sculpt();
+  for (const side of ['R', 'L'] as const) {
+    const p = side === 'R' ? h.right : h.left;
+    if (!p) continue;
+    const face = new THREE.Vector3(...p.face).normalize(), x = face.clone().multiplyScalar(side === 'R' ? -1 : 1);
+    const y = new THREE.Vector3(...p.thumb).addScaledVector(x, -new THREE.Vector3(...p.thumb).dot(x)).normalize(), z = new THREE.Vector3().crossVectors(x, y);
+    const wrist = new THREE.Vector3(...p.at).addScaledVector(face, -THICK * HAND).addScaledVector(z, MID * HAND);
+    const turn = new THREE.Matrix4().makeBasis(x, y, z), fore = new THREE.Vector3(...p.elbow).sub(wrist).applyMatrix4(turn.clone().invert());
+    s.put(handGeo(skin, team, side, p.grip, fore), turn.scale(new THREE.Vector3().setScalar(HAND)).setPosition(wrist));
+  }
   return s.build();
 });
 

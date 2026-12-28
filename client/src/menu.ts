@@ -2,7 +2,8 @@ import { fitsSlot, LOADOUT_WEAPONS, SKIN_NAMES, WEAPONS } from '../../shared/def
 import { KOTH_MAP, MAPS } from '../../shared/map.ts';
 import { MODES } from '../../shared/modes.ts';
 import { el } from './hud.ts';
-import { saveSettings, settings } from './settings.ts';
+import { CROSS_COLORS, Crosshair } from './crosshair.ts';
+import { CROSS_RANGE, defaultCross, saveSettings, settings } from './settings.ts';
 
 type Screen = 'main' | 'local' | 'settings' | 'pause';
 const button = (cls: string, text: string, on: () => void): HTMLButtonElement => {
@@ -29,6 +30,9 @@ export class Menu {
   private gear: HTMLElement;
   private cards: HTMLElement[];
   private slots: HTMLElement[];
+  private sample = new Crosshair();
+  /** Bring the crosshair controls in line with the settings. */
+  private crossSync: (() => void)[] = [];
   /** Slot that the next picked weapon goes into. */
   private active = 0;
   onOnline: () => void = () => {};
@@ -75,7 +79,7 @@ export class Menu {
     const keys = el('div', 'keys');
     for (const [k, v] of [['WASD', 'движение'], ['Пробел', 'прыжок'], ['Shift / C', 'присесть'], ['ЛКМ', 'огонь'], ['ПКМ', 'прицел, раскрутка'], ['1 2 3, Q', 'оружие'], ['1–6', 'голосование'], ['Tab', 'счёт'], ['Y', 'чат'], ['B, Esc', 'меню'], ['F', 'полный экран']]) keys.append(el('div', '', el('b', '', k), ` ${v}`));
     const options = el('div', 'panel', title('Настройки'), el('div', 'options', this.range('Чувствительность мыши', 'sens', 0.5, 10, 0.1), this.range('Угол обзора', 'fov', 75, 110, 1), this.range('Громкость', 'volume', 0, 1, 0.05), el('label', '', 'Графика', q)),
-      el('h3', '', 'Управление'), keys, el('div', 'row', button('big', 'Назад', () => this.open(this.from))));
+      el('h3', '', 'Прицел'), this.crossBox(), el('h3', '', 'Управление'), keys, el('div', 'row', button('big', 'Назад', () => this.open(this.from))));
 
     // --- pause, with the weapon set for the one mode that uses it
     this.slots = [0, 1, 2].map(i => button('', '', () => { this.active = i; this.sync(); }));
@@ -103,6 +107,41 @@ export class Menu {
     return el('label', '', out, i);
   }
 
+  /** Crosshair editor: every change shows at once on the sample, half of it light and half dark. */
+  private crossBox(): HTMLElement {
+    const c = settings.cross;
+    const slider = (label: string, key: keyof typeof CROSS_RANGE): HTMLElement => {
+      const i = el('input') as HTMLInputElement, out = el('span'), [min, max, step] = CROSS_RANGE[key];
+      Object.assign(i, { type: 'range', min, max, step });
+      i.addEventListener('input', () => { c[key] = Number(i.value); this.sync(); });
+      this.crossSync.push(() => { i.value = String(c[key]); out.textContent = `${label}: ${key === 'alpha' ? `${Math.round(c.alpha * 100)}%` : c[key]}`; });
+      return el('label', '', out, i);
+    };
+    const toggle = (label: string, key: 'dot' | 'tee' | 'outline' | 'dynamic'): HTMLElement => {
+      const b = button('', label, () => { c[key] = !c[key]; this.sync(); });
+      this.crossSync.push(() => { b.classList.toggle('on', c[key]); b.setAttribute('aria-pressed', String(c[key])); });
+      return b;
+    };
+    const names = ['Светлый', 'Зелёный', 'Голубой', 'Жёлтый', 'Красный', 'Розовый'];
+    const swatches = CROSS_COLORS.map((color, n) => {
+      const b = button('', '', () => { c.color = color; this.sync(); });
+      b.style.setProperty('--c', color);
+      b.title = names[n];
+      b.setAttribute('aria-label', names[n]);
+      this.crossSync.push(() => { b.classList.toggle('on', c.color === color); b.setAttribute('aria-pressed', String(c.color === color)); });
+      return b;
+    });
+    const own = el('input') as HTMLInputElement;
+    Object.assign(own, { type: 'color', title: 'Свой цвет' });
+    own.setAttribute('aria-label', 'Свой цвет');
+    own.addEventListener('input', () => { c.color = own.value; this.sync(); });
+    this.crossSync.push(() => { own.value = c.color; });
+    return el('div', 'crossbox', el('div', 'sample', this.sample.root),
+      el('div', 'options', slider('Длина линий', 'size'), slider('Толщина', 'width'), slider('Зазор в центре', 'gap'), slider('Непрозрачность', 'alpha')),
+      el('div', 'checks', el('div', 'swatches', ...swatches, own), toggle('Точка в центре', 'dot'), toggle('Без верхней линии', 'tee'), toggle('Обводка', 'outline'), toggle('Расширяется при стрельбе', 'dynamic'),
+        button('', 'Сбросить прицел', () => { Object.assign(c, defaultCross); this.sync(); })));
+  }
+
   /** A weapon already carried in another slot trades places with the current one. */
   private pick(id: number): void {
     if (!fitsSlot(id, this.active)) return;
@@ -125,6 +164,8 @@ export class Menu {
       mark(c, l[this.active] === id);
       c.dataset.slot = l.includes(id) ? String(l.indexOf(id) + 1) : '';
     });
+    this.sample.style(settings.cross);
+    for (const f of this.crossSync) f();
     saveSettings();
     this.onChange();
   }

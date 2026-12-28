@@ -90,7 +90,7 @@ function drawShot(id: number, w: WeaponDef, seqNo: number, o: Vec3, yaw: number,
   const mine = id === me, t = teamOf(id), a = actors.get(id);
   if (!mine && !a?.now) return;
   a?.fig.shoot();
-  sound?.play(`w${w.snd ?? w.id}`, mine ? undefined : o);
+  sound?.shot(w, mine ? undefined : o);
   if (w.kind === 'melee') return;
   const from = muzzlePos(id, w), dir = viewDir(yaw, pitch);
   if (!mine || !self?.zoom) fx.muzzle(from, dir, mine ? 1.3 : w.id === 3 ? 6 : w.proj && !w.proj.radius ? 1.5 : 4);
@@ -331,7 +331,7 @@ function tick(): void {
     fire: s => localFire(s, c),
     jump: () => sound?.play('jump'),
     land: v => { if (v > 220) { sound?.play('land'); stepOff -= Math.min(9, v / 70); } },
-    reload: () => sound?.play('reload'),
+    reload: w => sound?.reload(w),
   });
   if (zoom !== self.zoom) sound?.play('zoom');
   if (ducked !== self.ducked && !ground) {
@@ -476,7 +476,9 @@ menu.onOnline = () => void enter('online');
 menu.onLocal = () => void enter('local');
 menu.onResume = () => void enter();
 menu.onLeave = leave;
+hud.crosshair.style(settings.cross);
 menu.onChange = () => {
+  hud.crosshair.style(settings.cross);
   view.setQuality(settings.quality);
   sound?.volume(settings.volume);
 };
